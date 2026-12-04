@@ -40,7 +40,7 @@ Home Assistant ignores `CLAUDE.md`, `pytest.ini` and `tests/` when the folder is
 
 ## Data model
 
-- **Config entry:** one audio.cpp server. Data is `url` (normalized) and an optional `api_key`.
+- **Config entry:** one audio.cpp server. Data is `url` (normalized: `http(s)://host[:port][/path]`, or `unix:/absolute/socket/path`) and an optional `api_key`.
 - **Subentry `tts`:** `model`, `languages`, `streaming`, `split_sentences`, and the optional `voice`, `speed`, `instruction` and `extra_options` (dict). With `instruction` comes `instruction_option`, the option name the model declares for it (`instruct` or `instruction`). Also `sample_rate` and `channels`, which the probe fills in.
 - **Subentry `stt`:** `model`, `languages`, `streaming`, `language_hint` (`none`/`code`/`full`), and an optional `prompt`.
 - **Title:** the engine name the user enters becomes the subentry title (`CONF_NAME` is removed from the stored data).
@@ -84,6 +84,8 @@ These come from the repository source (commit `c6b104e`, 2026-10-04), mainly `ap
 - **Errors:**
   - HTTP errors: `{"error":{"message","type"}}`. 503 means `server_busy` or `insufficient_memory`.
   - After SSE headers have been sent, an error arrives as `data: {"type":"error","error":{"message":..}}`.
+- **Unix-domain socket (v0.9.7+, [#1366](https://github.com/0xShug0/audio.cpp/pull/1366)):** the server listens on `host: "unix:/path.sock"` instead of TCP. The client takes `unix:/path` as the URL: HA's shared session only does TCP, so `AudioCppClient` opens its own `aiohttp.ClientSession(connector=UnixConnector(path))` and sends to `http://localhost/...`; `close()` closes it (setup registers it with `async_on_unload`, which also runs when setup fails; the flow's check closes it in `finally`). An API key is kept on reconfigure only for the same socket path. Diagnostics redact the path too.
+- **Random seed (v0.9.7+, [#1381](https://github.com/0xShug0/audio.cpp/pull/1381)):** `seed: -1` means a new random seed on every request; the README mentions it with the extra options.
 - **Authentication:** none in audio.cpp. The `api_key` field only sends `Authorization: Bearer` for a reverse proxy that requires it.
 - **Concurrency:** one request per model at a time unless the server runs with `--parallel-jobs`.
 

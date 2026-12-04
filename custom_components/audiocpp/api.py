@@ -146,13 +146,25 @@ class PcmFormat:
     sample_width: int = SAMPLE_WIDTH
 
 
+UNIX_PREFIX = "unix:"
+
+
 def normalize_url(url: str) -> str:
     """Return the server base URL, or raise ValueError if it is not usable.
 
     A trailing ``/`` or ``/v1`` is dropped, since people often paste the
     OpenAI style base URL; every path is added by the client.
+
+    ``unix:/path/to/server.sock`` (the form audio.cpp v0.9.7+ takes for its
+    ``host``) is a server listening on a Unix-domain socket on this machine.
     """
-    parts = urlsplit(url.strip())
+    url = url.strip()
+    if url.startswith(UNIX_PREFIX):
+        path = url.removeprefix(UNIX_PREFIX)
+        if not path.startswith("/") or path.endswith("/") or "\x00" in path:
+            raise ValueError("A Unix socket must be an absolute file path")
+        return url
+    parts = urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.hostname:
         raise ValueError("URL must be http:// or https:// with a host")
     if parts.username is not None or parts.password is not None:
@@ -162,6 +174,11 @@ def normalize_url(url: str) -> str:
     path = parts.path.rstrip("/")
     path = path.removesuffix("/v1")
     return urlunsplit((parts.scheme, parts.netloc, path, "", ""))
+
+
+def unix_socket_path(url: str) -> str | None:
+    """Return the socket path of a normalized ``unix:`` URL, else None."""
+    return url.removeprefix(UNIX_PREFIX) if url.startswith(UNIX_PREFIX) else None
 
 
 def wav_header(fmt: PcmFormat) -> bytes:
@@ -303,9 +320,23 @@ class AudioCppClient:
         url: str,
         api_key: str | None = None,
     ) -> None:
-        """Initialize the client."""
-        self._session = session
+        """Initialize the client.
+
+        For a ``unix:`` URL the client opens its own session on that socket
+        (Home Assistant's shared session only speaks TCP): call ``close``
+        when done with the client.
+        """
         self._url = normalize_url(url)
+        self._socket = unix_socket_path(self._url)
+        if self._socket is None:
+            self._session = session
+            self._base = self._url
+        else:
+            self._session = aiohttp.ClientSession(
+                connector=aiohttp.UnixConnector(path=self._socket)
+            )
+            # The host only fills the Host header; the socket picks the server.
+            self._base = "http://localhost"
         # audio.cpp has no authentication of its own. The key is only for a
         # reverse proxy that adds it, and is never sent when unset.
         self._headers: dict[str, str] = (
@@ -319,6 +350,11 @@ class AudioCppClient:
     def url(self) -> str:
         """Return the server base URL."""
         return self._url
+
+    async def close(self) -> None:
+        """Close the session the client opened for a Unix socket, if any."""
+        if self._socket is not None:
+            await self._session.close()
 
     @asynccontextmanager
     async def _request(
@@ -337,7 +373,7 @@ class AudioCppClient:
         try:
             async with self._session.request(
                 method,
-                f"{self._url}{path}",
+                f"{self._base}{path}",
                 headers={**self._headers, **(headers or {})},
                 timeout=timeout,
                 **kwargs,

@@ -53,6 +53,7 @@ from .api import (
     AudioCppError,
     ModelInfo,
     normalize_url,
+    unix_socket_path,
 )
 from .const import (
     CONF_CALL_OPTIONS,
@@ -113,7 +114,12 @@ SERVER_SCHEMA = probatio.Schema(
 
 
 def _host_port(url: str) -> tuple[str | None, int | None]:
-    """Return the host and port of a URL, with the scheme's default port."""
+    """Return the host and port of a URL, with the scheme's default port.
+
+    A Unix socket is its path, so a key is only kept for the same socket.
+    """
+    if (path := unix_socket_path(url)) is not None:
+        return path, None
     parts = urlsplit(url)
     port = parts.port or {"http": 80, "https": 443}.get(parts.scheme)
     return (parts.hostname or "").lower() or None, port
@@ -164,11 +170,13 @@ async def _validate_server(
     except AudioCppError as err:
         _LOGGER.warning("audio.cpp server check failed: %s", err)
         return data, {"base": "not_audiocpp"}
+    finally:
+        await client.close()
     return data, {}
 
 
 def _title(url: str) -> str:
-    return f"audio.cpp ({urlsplit(url).netloc})"
+    return f"audio.cpp ({urlsplit(url).netloc or url})"
 
 
 class AudioCppConfigFlow(ConfigFlow, domain=DOMAIN):
