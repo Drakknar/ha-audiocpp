@@ -138,4 +138,3 @@ async def _async_update_listener(
 async def async_unload_entry(hass: HomeAssistant, entry: AudioCppConfigEntry) -> None:
     """Unload a config entry."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
-
