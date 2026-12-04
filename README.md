@@ -14,6 +14,8 @@ Use the text-to-speech and speech-recognition models of an [audio.cpp](https://g
 - Home Assistant 2026.11.0 or newer.
 - A running `audiocpp_server` that Home Assistant can reach over the network. If Home Assistant runs on another machine, the server must listen on a reachable address, not `127.0.0.1`.
 
+<!-- ha-marketplace:exclude-start -->
+
 ## Installation
 
 ### HACS
@@ -25,6 +27,8 @@ Use the text-to-speech and speech-recognition models of an [audio.cpp](https://g
 ### Manual
 
 Copy `custom_components/audiocpp` into your Home Assistant `config/custom_components/` folder, then restart Home Assistant.
+
+<!-- ha-marketplace:exclude-end -->
 
 ## Setup
 
@@ -109,6 +113,8 @@ Values from a template or a text field arrive as text and are converted to the d
       custom_components.audiocpp: debug
   ```
 
+<!-- ha-marketplace:exclude-start -->
+
 ## Development
 
 The tests run against a fake server that implements the audio.cpp wire format:
@@ -123,6 +129,8 @@ cd custom_components/audiocpp && pytest
 `pytest-homeassistant` is core's test harness and has the same version as `homeassistant`. Don't install the older `pytest-homeassistant-custom-component` alongside it.
 
 Implementation notes and the audio.cpp API findings are in [`custom_components/audiocpp/CLAUDE.md`](custom_components/audiocpp/CLAUDE.md).
+
+<!-- ha-marketplace:exclude-end -->
 
 ## License
 
