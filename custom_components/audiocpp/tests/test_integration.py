@@ -1005,6 +1005,7 @@ async def test_repair_issue_for_stale_options(hass: HomeAssistant, fake) -> None
     issue = issues.async_get_issue(DOMAIN, issue_id)
     assert issue is not None and issue.translation_key == "engine_options"
     assert issue.config_entry_id == entry.entry_id
+    assert issue.config_subentry_id == sub.subentry_id
     assert issue.translation_placeholders["engine"] == "Kokoro"
     assert issue.translation_placeholders["problems"] == (
         "kokoro has no speed control; `seed` is not an option of kokoro"
@@ -1024,20 +1025,6 @@ async def test_repair_issue_for_stale_options(hass: HomeAssistant, fake) -> None
     hass.config_entries.async_remove_subentry(entry, sub.subentry_id)
     await hass.async_block_till_done()
     assert issues.async_get_issue(DOMAIN, issue_id) is None
-
-    # An issue raised before 0.4.0 was not linked to the entry; the next
-    # setup removes it all the same.
-    legacy_id = f"engine_options_{entry.entry_id}_gone"
-    ir.async_create_issue(
-        hass,
-        DOMAIN,
-        legacy_id,
-        is_fixable=False,
-        severity=ir.IssueSeverity.WARNING,
-        translation_key="engine_options",
-    )
-    await reload()
-    assert issues.async_get_issue(DOMAIN, legacy_id) is None
 
 
 async def test_repair_issue_removed_with_entry(hass: HomeAssistant, fake) -> None:

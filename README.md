@@ -11,7 +11,7 @@ Use the text-to-speech and speech-recognition models of an [audio.cpp](https://g
 
 ## Requirements
 
-- Home Assistant 2026.11.0 or newer.
+- Home Assistant 2026.12.0 or newer.
 - A running `audiocpp_server` that Home Assistant can reach over the network. If Home Assistant runs on another machine, the server must listen on a reachable address, not `127.0.0.1`.
 
 ## Installation
@@ -114,7 +114,7 @@ Values from a template or a text field arrive as text and are converted to the d
 The tests run against a fake server that implements the audio.cpp wire format:
 
 ```bash
-pip install homeassistant==2026.11.0 pytest-homeassistant==2026.11.0
+pip install homeassistant==2026.12.0 pytest-homeassistant==2026.12.0
 # mutagen and ha-ffmpeg at the versions that Home Assistant release pins:
 pip install -c "$(python -c 'import importlib.util, pathlib; print(pathlib.Path(importlib.util.find_spec("homeassistant").origin).parent / "package_constraints.txt")')" mutagen ha-ffmpeg
 cd custom_components/audiocpp && pytest
