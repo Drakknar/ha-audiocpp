@@ -44,8 +44,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          # Count successes in jq: since 2026-12 the API returns no runs when
+          # its status filter is combined with a commit.
           passed=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow checks.yml \
-            --commit "$RELEASE_SHA" --status success --json databaseId --jq length)
+            --commit "$RELEASE_SHA" --json conclusion \
+            --jq '[.[] | select(.conclusion == "success")] | length')
           if [ "$passed" = 0 ]; then
             echo "::error::Checks have not passed on $RELEASE_SHA"
             exit 1
