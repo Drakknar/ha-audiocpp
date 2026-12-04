@@ -5,15 +5,21 @@ from collections.abc import AsyncGenerator
 import io
 import itertools
 import shutil
+import sys
 from urllib.parse import urlsplit
 import wave
 
+from aiohttp import web
 from aiohttp.test_utils import TestServer
 import pytest
+import pytest_socket
 
 from custom_components.audiocpp.api import AudioCppConnectionError, normalize_url
 from custom_components.audiocpp.const import DOMAIN
-from custom_components.audiocpp.diagnostics import async_get_config_entry_diagnostics
+from custom_components.audiocpp.diagnostics import (
+    _redact_server,
+    async_get_config_entry_diagnostics,
+)
 from custom_components.audiocpp.tests.fake_server import (
     PARAMS,
     SAMPLE_RATE,
@@ -49,6 +55,24 @@ async def fake() -> AsyncGenerator[tuple[FakeAudioCpp, str]]:
     # Pasting the OpenAI-style base URL must work too.
     yield server_state, str(server.make_url("/v1/"))
     await server.close()
+
+
+@pytest.fixture
+def unix_sockets() -> None:
+    """Also allow connecting to Unix sockets (the harness allows 127.0.0.1 only)."""
+    pytest_socket.socket_allow_hosts(["127.0.0.1"], allow_unix_socket=True)
+
+
+@pytest.fixture
+async def fake_unix(tmp_path, unix_sockets) -> AsyncGenerator[tuple[FakeAudioCpp, str]]:
+    """Run the fake server on a Unix-domain socket; yield it with its URL."""
+    server_state = FakeAudioCpp()
+    runner = web.AppRunner(server_state.app)
+    await runner.setup()
+    path = tmp_path / "audiocpp.sock"
+    await web.UnixSite(runner, str(path)).start()
+    yield server_state, f"unix:{path}"
+    await runner.cleanup()
 
 
 async def _add_server(hass: HomeAssistant, url: str):
@@ -161,6 +185,71 @@ async def test_server_flow_errors(hass: HomeAssistant) -> None:
         result["flow_id"], {"url": "http://user:secret@127.0.0.1:8080"}
     )
     assert result["errors"] == {"url": "invalid_url"}
+    # A Unix socket needs an absolute file path.
+    for url in ("unix:audiocpp.sock", "unix:/run/audiocpp/", "unix:"):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"url": url}
+        )
+        assert result["errors"] == {"url": "invalid_url"}, url
+
+
+def test_normalize_url() -> None:
+    """Test which server URLs are accepted and how they are stored."""
+    assert normalize_url(" http://h:8080/v1/ ") == "http://h:8080"
+    assert normalize_url("https://h/audio/") == "https://h/audio"
+    assert normalize_url(" unix:/run/audiocpp.sock ") == "unix:/run/audiocpp.sock"
+    nul_in_path = "unix:/a" + chr(0) + "b"
+    for url in ("ftp://h", "http://", "unix:x.sock", "unix:/run/", nul_in_path):
+        with pytest.raises(ValueError):
+            normalize_url(url)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no Unix-domain sockets")
+async def test_unix_socket_server(hass: HomeAssistant, fake_unix) -> None:
+    """Test a server reached over a Unix-domain socket (audio.cpp v0.9.7+)."""
+    server, url = fake_unix
+    entry = await _add_server(hass, url)
+    assert entry.data == {"url": url}
+    assert entry.title == f"audio.cpp ({url})"
+    entity = await _tts_entity(
+        hass,
+        entry,
+        "kokoro",
+        {"name": "Kokoro", "languages": ["en"], "split_sentences": False},
+    )
+    server.speech_requests.clear()
+    audio = await _speak(entity, voice="alba")
+    assert audio[44:] == _expected_pcm("Hello there.")
+    assert [r["model"] for r in server.speech_requests] == ["kokoro"]
+
+    # The client's own socket session closes with the entry.
+    session = entry.runtime_data._session  # noqa: SLF001 (no public handle)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    assert session.closed
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no Unix-domain sockets")
+async def test_unix_socket_missing(hass: HomeAssistant, tmp_path, unix_sockets) -> None:
+    """Test a socket path nothing listens on is a connection error."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": "user"}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"url": f"unix:{tmp_path / 'none.sock'}"}
+    )
+    assert result["errors"] == {"base": "cannot_connect"}
+
+
+def test_diagnostics_redact_unix_socket() -> None:
+    """Test that diagnostics hide a socket path as they hide a host."""
+    url = "unix:/run/audiocpp/server.sock"
+    message = (
+        f"Error talking to audio.cpp at {url}: Cannot connect to unix socket "
+        "/run/audiocpp/server.sock ssl:default [No such file or directory]"
+    )
+    redacted = _redact_server(message, url)
+    assert "/run/audiocpp" not in redacted
+    assert redacted.count("**REDACTED**") == 2
 
 
 async def test_reconfigure_keeps_api_key(hass: HomeAssistant, fake) -> None:

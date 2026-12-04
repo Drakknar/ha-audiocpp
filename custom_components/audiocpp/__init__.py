@@ -49,6 +49,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: AudioCppConfigEntry) -> 
         entry.data[CONF_URL],
         entry.data.get(CONF_API_KEY),
     )
+    # Also runs when setup fails below, so a socket session never leaks.
+    entry.async_on_unload(client.close)
     try:
         await client.health()
     except AudioCppAuthError as err:

@@ -11,7 +11,7 @@ from homeassistant.const import CONF_API_KEY, CONF_URL
 from homeassistant.core import HomeAssistant
 
 from . import AudioCppConfigEntry
-from .api import AudioCppError
+from .api import AudioCppError, unix_socket_path
 from .const import CONF_EXTRA_OPTIONS
 
 # The URL can name a host on the user's network; the key is a proxy's secret.
@@ -23,9 +23,10 @@ ENGINE_TO_REDACT = {CONF_EXTRA_OPTIONS}
 def _redact_server(message: str, url: str) -> str:
     """Remove the server's URL and host from an error message.
 
-    The client's errors quote the URL, and aiohttp's name the host.
+    The client's errors quote the URL, and aiohttp's name the host (or the
+    socket path of a ``unix:`` URL).
     """
-    for secret in (url, urlsplit(url).hostname):
+    for secret in (url, urlsplit(url).hostname, unix_socket_path(url)):
         if secret:
             message = re.sub(re.escape(secret), REDACTED, message, flags=re.IGNORECASE)
     return message
