@@ -12,7 +12,7 @@ This folder (`custom_components/audiocpp/`) is self-contained: it holds the code
 
 ```
 <repo root>/
-  hacs.json, README.md            HACS metadata (min HA 2026.11.0) and user docs
+  hacs.json, README.md            HACS metadata (min HA 2026.12.0) and user docs
   custom_components/audiocpp/     <- this folder
     __init__.py   Entry setup: builds the client, checks /health (ConfigEntryAuthFailed on 401/403,
                   ConfigEntryNotReady with retry_after=60 on 503, ConfigEntryNotReady otherwise),
@@ -115,7 +115,7 @@ Verified against the source of the 2026.9.4 and 2026.10.1 tags and by running th
 - **Declared options (issues #2 and #4):** with a v0.9.1+ server, the TTS speed field appears only when the model declares `speed` or `speaking_rate`, bounded by the declared min/max (fallback 0.25–4.0, and a min of 0 or less is ignored because speed must be positive). Clone models get it the same way. A typed-in model the server doesn't list, or an older server, gets the old always-on field.
   - **Save check:** before the probe, `check_speech_options` flags unknown option names (with a difflib suggestion), declared options sent at the top level, enum values not in `values`, and numbers outside min/max. It runs only when the server reports params.
   - **Override:** because `params` only describes options, submitting the flagged speed and extra options again unchanged skips the check (`TTSSubentryFlow._flagged`), and the probe decides.
-  - **Repair issue:** every entry setup (and so every reload or subentry change) runs the same check on each TTS subentry that sets speed, an instruction or extra options. Models are listed only when at least one such engine exists. Problems raise the non-fixable warning `engine_options_<entry_id>_<subentry_id>` (translation key `engine_options`), linked to the entry with `config_entry_id` (HA 2026.11). The check runs inside `ir.async_refresh_issues` matched by that id prefix, so issues of engines that are fine again or removed go, a user's "ignore" on valid ones stays, and unlinked issues from before 0.4.0 are cleaned up too. HA removes linked issues with the entry and hides them while it is disabled. `async_remove_entry` remains only to delete the unlinked pre-0.4.0 ids of an entry removed without ever loading under 0.4.0; it can go after a couple of releases. A failed model listing only logs at debug level, never blocks setup, and starts no refresh, so existing issues stay.
+  - **Repair issue:** every entry setup (and so every reload or subentry change) runs the same check on each TTS subentry that sets speed, an instruction or extra options. Models are listed only when at least one such engine exists. Problems raise the non-fixable warning `engine_options_<entry_id>_<subentry_id>` (translation key `engine_options`), linked to the entry with `config_entry_id` (HA 2026.11) and to the engine with `config_subentry_id` (HA 2026.12). The check runs inside `ir.async_refresh_issues` matched by that id prefix, so issues of engines that are fine again go and a user's "ignore" on valid ones stays. HA removes linked issues with the engine or the entry, drops orphans at startup, and hides them while the entry is disabled. The pre-0.4.0 cleanup of unlinked issues (and `async_remove_entry`) was removed in 0.6.0. A failed model listing only logs at debug level, never blocks setup, and starts no refresh, so existing issues stay.
   - **Not done:** turning declared options into proper form fields instead of free-form `extra_options` (the "Further" item of issue #2).
 - **API key (owner's decision, 2026-10-24):**
   - **Reconfigure:** a blank key field keeps the stored key only while the URL's host and port (scheme default if none) stay the same, so the key is never sent to a different server. For a different host or port no key is stored, and a 401/403 from the new server shows `api_key_for_new_server`, which asks for its key.
@@ -126,7 +126,7 @@ Verified against the source of the 2026.9.4 and 2026.10.1 tags and by running th
 - **Busy server:** a 503 from `/health` at setup (`server_busy`/`insufficient_memory`) raises `ConfigEntryNotReady(retry_after=60)`. HA keeps its backoff as the floor, so retries come after at least a minute instead of 5 s. audio.cpp sends no `Retry-After` header.
 - **Partial transcripts:** the STT entity implements `async_process_audio_stream_with_progress` (HA 2026.11). The live endpoint's deltas are yielded as `PartialSpeechResult` with the transcript so far; the file path yields only the final result. `async_process_audio_stream` is not implemented: HA calls entities only through `internal_async_process_audio_stream(_with_progress)`. No Assist pipeline code read partials in 2026.11.0, so the payoff comes when the pipeline or frontend does.
 - **Diagnostics:** `/health`, `/v1/models` (with `device`/`configured`), `server_version` and each engine's data. The URL and API key are redacted.
-- **Minimum version:** 2026.11.0 (raised from 2026.10.0 on 2026-11-06 for the issue-registry refresh, `config_entry_id` on issues, `PartialSpeechResult` and `retry_after`; from 2026.9.0 on 2026-10-30 for probatio). CI then runs one harness, core's `pytest-homeassistant`, at the version it reads from `hacs.json`; add a second venv again once the minimum falls behind the current release.
+- **Minimum version:** 2026.12.0 (raised from 2026.11.0 on 2026-12-04 for `config_subentry_id` on repair issues; from 2026.10.0 on 2026-11-06 for the issue-registry refresh, `config_entry_id` on issues, `PartialSpeechResult` and `retry_after`; from 2026.9.0 on 2026-10-30 for probatio). CI then runs one harness, core's `pytest-homeassistant`, at the version it reads from `hacs.json`; add a second venv again once the minimum falls behind the current release.
 - **Manifest metadata (issue #25):** `categories: ["ai_voice.speech"]` and `connectivity: ["network"]`, as core's speech integrations use them for the new marketplace listing.
 - **SSE parsing:** done by hand rather than with `readline`, because a base64 audio line can exceed aiohttp's line-length limit.
 
@@ -179,8 +179,8 @@ Verified against the source of the 2026.9.4 and 2026.10.1 tags and by running th
 ## Running the tests
 
 ```bash
-# Python >=3.14.2 (Home Assistant 2026.11's requires-python); core's harness has the same version as homeassistant
-pip install homeassistant==2026.11.0 pytest-homeassistant==2026.11.0
+# Python >=3.14.2 (Home Assistant 2026.12's requires-python); core's harness has the same version as homeassistant
+pip install homeassistant==2026.12.0 pytest-homeassistant==2026.12.0
 # mutagen and ha-ffmpeg at the versions that Home Assistant release pins:
 pip install -c "$(python -c 'import importlib.util, pathlib; print(pathlib.Path(importlib.util.find_spec("homeassistant").origin).parent / "package_constraints.txt")')" mutagen ha-ffmpeg
 cd custom_components/audiocpp && pytest

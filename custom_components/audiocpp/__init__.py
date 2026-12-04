@@ -73,10 +73,10 @@ async def _async_check_engine_options(
 
     A server upgrade can rename options (audio.cpp v0.9.2 renamed many), and
     an engine saved before it would otherwise only fail when Assist speaks.
-    The refresh removes issues of engines that are fine again, or gone, and
-    keeps a user's "ignore" on those still valid. Issues belong to the entry,
-    so Home Assistant removes them with it and hides them while it is
-    disabled.
+    The refresh removes issues of engines that are fine again and keeps a
+    user's "ignore" on those still valid. Each issue is linked to its engine's
+    subentry, so Home Assistant removes it with the engine or the entry, and
+    hides it while the entry is disabled.
     """
     # Only speed, extra options and the instruction are checked, so most
     # engines need no model listing at all.
@@ -99,8 +99,6 @@ async def _async_check_engine_options(
             _LOGGER.debug("Could not list models to check engine options: %s", err)
             return
     prefix = f"engine_options_{entry.entry_id}_"
-    # Matched by id rather than by config_entry_id, so issues raised by
-    # versions before 0.4.0, which were not linked to the entry, go too.
     with ir.async_refresh_issues(hass, DOMAIN, issue_id_pattern=re.escape(prefix)):
         for subentry in engines:
             model = models.get(subentry.data[CONF_MODEL])
@@ -118,6 +116,7 @@ async def _async_check_engine_options(
                 DOMAIN,
                 f"{prefix}{subentry.subentry_id}",
                 config_entry_id=entry.entry_id,
+                config_subentry_id=subentry.subentry_id,
                 is_fixable=False,
                 severity=ir.IssueSeverity.WARNING,
                 translation_key="engine_options",
@@ -139,15 +138,3 @@ async def _async_update_listener(
 async def async_unload_entry(hass: HomeAssistant, entry: AudioCppConfigEntry) -> None:
     """Unload a config entry."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
-
-
-async def async_remove_entry(hass: HomeAssistant, entry: AudioCppConfigEntry) -> None:
-    """Remove repair issues raised before 0.4.0, which aren't linked to the entry.
-
-    Setup removes them too, but an entry removed without ever loading under
-    0.4.0 would leave them behind. Can go after a couple of releases.
-    """
-    prefix = f"engine_options_{entry.entry_id}_"
-    # A refresh that keeps nothing deletes every issue it matched.
-    with ir.async_refresh_issues(hass, DOMAIN, issue_id_pattern=re.escape(prefix)):
-        pass
