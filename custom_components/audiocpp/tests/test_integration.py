@@ -12,6 +12,7 @@ import wave
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 import pytest
+import pytest_socket
 
 from custom_components.audiocpp.api import AudioCppConnectionError, normalize_url
 from custom_components.audiocpp.const import DOMAIN
@@ -57,7 +58,13 @@ async def fake() -> AsyncGenerator[tuple[FakeAudioCpp, str]]:
 
 
 @pytest.fixture
-async def fake_unix(tmp_path) -> AsyncGenerator[tuple[FakeAudioCpp, str]]:
+def unix_sockets() -> None:
+    """Also allow connecting to Unix sockets (the harness allows 127.0.0.1 only)."""
+    pytest_socket.socket_allow_hosts(["127.0.0.1"], allow_unix_socket=True)
+
+
+@pytest.fixture
+async def fake_unix(tmp_path, unix_sockets) -> AsyncGenerator[tuple[FakeAudioCpp, str]]:
     """Run the fake server on a Unix-domain socket; yield it with its URL."""
     server_state = FakeAudioCpp()
     runner = web.AppRunner(server_state.app)
@@ -222,7 +229,7 @@ async def test_unix_socket_server(hass: HomeAssistant, fake_unix) -> None:
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="no Unix-domain sockets")
-async def test_unix_socket_missing(hass: HomeAssistant, tmp_path) -> None:
+async def test_unix_socket_missing(hass: HomeAssistant, tmp_path, unix_sockets) -> None:
     """Test a socket path nothing listens on is a connection error."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": "user"}
