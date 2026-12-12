@@ -67,19 +67,27 @@ from .const import (
     CONF_SPEED,
     CONF_SPLIT_SENTENCES,
     CONF_STREAMING,
+    CONF_STYLE,
     CONF_VOICE,
     DOMAIN,
     LANGUAGE_HINT_CODE,
     LANGUAGE_HINT_NONE,
     LANGUAGE_HINTS,
     PROBE_TEXT,
+    STYLE_FAMILIES,
     SUBENTRY_STT,
     SUBENTRY_TTS,
     TASK_ASR,
     TASK_CLONE,
     TASK_TTS,
 )
-from .options import call_option_choices, check_speech_options, speech_extra
+from .options import (
+    call_option_choices,
+    check_speech_options,
+    clean_style,
+    speech_extra,
+    styled,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -443,6 +451,10 @@ class TTSSubentryFlow(_EngineSubentryFlow):
                 data[CONF_INSTRUCTION_OPTION] = option
             else:
                 data.pop(CONF_INSTRUCTION, None)
+            if self._takes_style and (style := clean_style(data.get(CONF_STYLE))):
+                data[CONF_STYLE] = style
+            else:
+                data.pop(CONF_STYLE, None)
             if not data.get(CONF_CALL_OPTIONS):
                 data.pop(CONF_CALL_OPTIONS, None)
             extra = data.get(CONF_EXTRA_OPTIONS)
@@ -533,6 +545,8 @@ class TTSSubentryFlow(_EngineSubentryFlow):
             fields[probatio.Optional(CONF_INSTRUCTION)] = TextSelector(
                 TextSelectorConfig(multiline=True)
             )
+        if self._takes_style:
+            fields[probatio.Optional(CONF_STYLE)] = TextSelector()
         if choices := self._call_option_choices():
             fields[probatio.Optional(CONF_CALL_OPTIONS)] = SelectSelector(
                 SelectSelectorConfig(
@@ -575,6 +589,19 @@ class TTSSubentryFlow(_EngineSubentryFlow):
             param = model.instruction_param
             return param.name if param is not None else None
         return self._data.get(CONF_INSTRUCTION_OPTION)
+
+    @property
+    def _takes_style(self) -> bool:
+        """Return whether the model reads a style written before the text.
+
+        Only VoxCPM2 does (its "controllable cloning"). A model the server no
+        longer lists keeps the field while a style is stored, so a reconfigure
+        does not silently drop it.
+        """
+        model = self._model
+        if model is not None:
+            return model.family in STYLE_FAMILIES
+        return bool(self._data.get(CONF_STYLE))
 
     @override
     def _keep_input(self, user_input: dict[str, Any]) -> None:
@@ -621,7 +648,7 @@ class TTSSubentryFlow(_EngineSubentryFlow):
         try:
             fmt, _ = await self._client.synthesize(
                 data[CONF_MODEL],
-                PROBE_TEXT,
+                styled(data.get(CONF_STYLE), PROBE_TEXT),
                 voice=data.get(CONF_VOICE) or None,
                 speed=data.get(CONF_SPEED),
                 extra=speech_extra(data),

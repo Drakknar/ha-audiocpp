@@ -28,6 +28,11 @@ CONF_EXTRA_OPTIONS: Final = "extra_options"
 # model declares for it (``instruct`` or ``instruction``).
 CONF_INSTRUCTION: Final = "instruction"
 CONF_INSTRUCTION_OPTION: Final = "instruction_option"
+# A speaking style written in parentheses before every text, for models that
+# read style that way instead of from an option (VoxCPM2's "controllable
+# cloning": "(calm, slightly amused)Hello").
+CONF_STYLE: Final = "style"
+STYLE_FAMILIES: Final = frozenset({"voxcpm2"})
 # Model options a tts.speak call may set (an allow-list the owner picks).
 CONF_CALL_OPTIONS: Final = "call_options"
 CONF_SAMPLE_RATE: Final = "sample_rate"
