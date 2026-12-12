@@ -50,6 +50,7 @@ Copy `custom_components/audiocpp` into your Home Assistant `config/custom_compon
 | Synthesize sentence by sentence | Start speaking after the first sentence instead of waiting for the whole reply. On by default. |
 | Speed | Speech rate multiplier. Only shown for models with speed control (clone models included), limited to the range the model declares. |
 | Instruction | How the model should speak, for example "a calm, low male voice". Only shown for models that declare an `instruct` or `instruction` option, such as Qwen3-TTS or VoxCPM2 voice design. |
+| Style | How a cloned VoxCPM2 voice should speak, for example "calm, dry and slightly amused tone". VoxCPM2 reads a style only from parentheses at the start of the text, so the engine writes `(style)` before every text it sends: each sentence, or each piece of a streamed reply. Only shown for VoxCPM2. The effect varies from one request to the next. |
 | Extra request options | Extra fields sent with every speech request, such as `seed` or an `options` object with model options. With audio.cpp v0.9.7 and later, `{"seed": -1}` gives a different result on every request. Settings that belong to one voice can also go in its voice preset in the server's `server.json` (audio.cpp v0.9.2 and later), which then applies to every client. |
 | Options a call may set | Model options that `tts.speak` calls may set per call (see below). Empty by default, so a call can set only the voice. |
 

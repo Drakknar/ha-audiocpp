@@ -19,6 +19,7 @@ MODELS = [
         "task": "clon",
         "mode": "offline",
     },
+    {"id": "voxcpm2", "family": "voxcpm2", "task": "tts", "mode": "streaming"},
     {
         "id": "nemotron-stream",
         "family": "nemotron_asr",
@@ -63,6 +64,11 @@ PARAMS = {
         {"name": "language", "type": "string"},
         {"name": "exaggeration", "type": "float", "default": 0.5},
         {"name": "speed", "type": "float", "default": 1},
+    ],
+    # Declares no instruction: its style goes in parentheses before the text.
+    "voxcpm2": [
+        {"name": "retry_badcase", "type": "bool", "default": True},
+        {"name": "seed", "type": "int", "default": 1234},
     ],
     "nemotron-stream": [],
     "parakeet": [],

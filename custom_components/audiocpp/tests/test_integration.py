@@ -100,7 +100,7 @@ async def _add_engine(hass, entry, kind: str, model: str, settings: dict):
         o["value"] for o in result["data_schema"].schema["model"].config["options"]
     ]
     expected = {
-        "tts": ["kitt-en", "kokoro", "chatterbox-italian"],
+        "tts": ["kitt-en", "kokoro", "chatterbox-italian", "voxcpm2"],
         "stt": ["nemotron-stream", "parakeet", "nemotron-transcribe"],
     }
     assert listed == expected[kind]
@@ -1059,6 +1059,67 @@ async def test_instruction_field(hass: HomeAssistant, fake) -> None:
     sub = _subentry(entry, "tts")
     assert sub.data["instruction"] == "a calm, low voice"
     assert sub.data["instruction_option"] == "instruct"
+
+
+async def test_style_field(hass: HomeAssistant, fake) -> None:
+    """Test VoxCPM2's style, written in parentheses before every text."""
+    server, url = fake
+    entry = await _add_server(hass, url)
+
+    async def settings_fields(model: str) -> set[str]:
+        return {str(key) for key in await _settings_schema(hass, entry, "tts", model)}
+
+    assert "style" in await settings_fields("voxcpm2")
+    assert "style" not in await settings_fields("kitt-en")
+
+    settings = {
+        "name": "KITT",
+        "languages": ["en"],
+        "streaming": True,
+        "split_sentences": True,
+    }
+    # Blanks and the parentheses it is sent in are not part of the style.
+    result = await _add_engine(
+        hass, entry, "tts", "voxcpm2", {**settings, "style": " (calm, dry) "}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY, result
+    sub = _subentry(entry, "tts")
+    assert sub.data["style"] == "calm, dry"
+    # The test synthesis carries it, and so does every sentence of a reply.
+    assert server.speech_requests[-1]["input"] == "(calm, dry)Hello."
+    server.speech_requests.clear()
+    entity = _entity(hass, tts.DATA_COMPONENT, "tts", sub.subentry_id)
+    response = await entity.async_stream_tts_audio(
+        TTSAudioRequest(
+            language="en",
+            options={},
+            message_gen=_text("Good evening, Stefano. ", "The lights are still on."),
+        )
+    )
+    await _collect(response)
+    assert [request["input"] for request in server.speech_requests] == [
+        "(calm, dry)Good evening, Stefano.",
+        "(calm, dry)The lights are still on.",
+    ]
+    server.speech_requests.clear()
+    await entity.async_get_tts_audio("Good evening, Stefano.", "en", {})
+    assert server.speech_requests[-1]["input"] == "(calm, dry)Good evening, Stefano."
+
+    # Cleared on reconfigure: nothing is stored and the text goes as is.
+    result = await hass.config_entries.subentries.async_init(
+        (entry.entry_id, "tts"),
+        context={"source": "reconfigure", "subentry_id": sub.subentry_id},
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"model": "voxcpm2"}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {**settings, "style": "()"}
+    )
+    assert result["type"] is FlowResultType.ABORT, result
+    await hass.async_block_till_done()
+    assert "style" not in _subentry(entry, "tts").data
+    assert server.speech_requests[-1]["input"] == "Hello."
 
 
 async def test_repair_issue_for_stale_options(hass: HomeAssistant, fake) -> None:

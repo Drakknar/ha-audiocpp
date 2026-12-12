@@ -41,6 +41,23 @@ _SPEED_FIELDS = frozenset({"speed", "speaking_rate"})
 _OPTIONS = "options"
 
 
+def clean_style(style: str | None) -> str:
+    """Return a style without blanks or the parentheses it is sent in."""
+    return (style or "").strip().removeprefix("(").removesuffix(")").strip()
+
+
+def styled(style: str | None, text: str) -> str:
+    """Return ``text`` with the style in front, as VoxCPM2 reads it.
+
+    The model takes a style only from parentheses at the very start of the
+    text, so it goes on every request: each sentence, and each piece of a
+    streamed reply, is a request of its own.
+    """
+    if not (style := clean_style(style)):
+        return text
+    return f"({style}){text}"
+
+
 def speech_extra(data: Mapping[str, Any]) -> dict[str, Any]:
     """Return an engine's extra request fields, its instruction included.
 

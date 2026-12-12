@@ -28,11 +28,12 @@ from .const import (
     CONF_SPEED,
     CONF_SPLIT_SENTENCES,
     CONF_STREAMING,
+    CONF_STYLE,
     CONF_VOICE,
     SUBENTRY_TTS,
 )
 from .entity import AudioCppEntity
-from .options import call_option_names, call_options, speech_extra
+from .options import call_option_names, call_options, speech_extra, styled
 
 if TYPE_CHECKING:
     from . import AudioCppConfigEntry
@@ -112,6 +113,7 @@ class AudioCppTTSEntity(TextToSpeechEntity, AudioCppEntity):
         self._split: bool = data.get(CONF_SPLIT_SENTENCES, True)
         self._voice: str | None = data.get(CONF_VOICE) or None
         self._speed: float | None = data.get(CONF_SPEED)
+        self._style: str | None = data.get(CONF_STYLE)
         self._extra: dict[str, Any] = speech_extra(data)
         self._stream_format: PcmFormat | None = (
             PcmFormat(data[CONF_SAMPLE_RATE], data.get(CONF_CHANNELS, 1))
@@ -215,6 +217,7 @@ class AudioCppTTSEntity(TextToSpeechEntity, AudioCppEntity):
             async for text in texts:
                 if not text.strip():
                     continue
+                text = styled(self._style, text)
                 if self._streaming:
                     if self._stream_format is None:
                         raise HomeAssistantError(
