@@ -72,7 +72,6 @@ from .const import (
     CONF_STYLE,
     CONF_VOICE,
     DOMAIN,
-    ENDPOINT_OPTION,
     LANGUAGE_HINT_CODE,
     LANGUAGE_HINT_NONE,
     LANGUAGE_HINTS,
@@ -98,6 +97,9 @@ _LOGGER = logging.getLogger(__name__)
 # as en to the language name; builds before v0.9.4 pass a regional tag (en-US)
 # through unmapped, so the code works on every build.
 _LANGUAGE_HINT_FAMILIES = frozenset({"nemotron_transcribe"})
+# Default bounds of the end-of-speech pause, in milliseconds.
+END_OF_SPEECH_MIN = 100
+END_OF_SPEECH_MAX = 5000
 
 # Speed range offered when the model does not declare its own bounds.
 SPEED_MIN = 0.25
@@ -648,45 +650,31 @@ class TTSSubentryFlow(_EngineSubentryFlow):
         streaming endpoint never reports. A model in streaming mode also
         answers a plain request with WAV, so one request serves both.
         """
+        args = (data[CONF_MODEL], styled(data.get(CONF_STYLE), PROBE_TEXT))
+        kwargs: dict[str, Any] = {
+            "voice": data.get(CONF_VOICE) or None,
+            "speed": data.get(CONF_SPEED),
+            "extra": speech_extra(data),
+        }
         try:
-            fmt, _ = await self._client.synthesize(
-                data[CONF_MODEL],
-                styled(data.get(CONF_STYLE), PROBE_TEXT),
-                voice=data.get(CONF_VOICE) or None,
-                speed=data.get(CONF_SPEED),
-                extra=speech_extra(data),
-            )
+            fmt, _ = await self._client.synthesize(*args, **kwargs)
         except AudioCppError as err:
             return str(err)
         data[CONF_SAMPLE_RATE] = fmt.sample_rate
         data[CONF_CHANNELS] = fmt.channels
-        if data.get(CONF_STREAMING):
-            return await self._probe_stream(data)
-        return None
-
-    async def _probe_stream(self, data: dict[str, Any]) -> str | None:
-        """Check that streaming works too, up to its first audio.
-
-        Some settings only fail on the streaming endpoint (audio.cpp v0.9.8
-        refuses output gain or limiting there), which would otherwise show up
-        at the first Assist reply. Closing after the first chunk ends the
-        request early.
-        """
+        if not data.get(CONF_STREAMING):
+            return None
+        # Some settings fail only when streaming (audio.cpp v0.9.8 refuses
+        # output gain or limiting there): check up to the first audio chunk.
         try:
             async with aclosing(
-                self._client.synthesize_stream(
-                    data[CONF_MODEL],
-                    styled(data.get(CONF_STYLE), PROBE_TEXT),
-                    voice=data.get(CONF_VOICE) or None,
-                    speed=data.get(CONF_SPEED),
-                    extra=speech_extra(data),
-                )
+                self._client.synthesize_stream(*args, **kwargs)
             ) as stream:
-                async for _ in stream:
-                    return None
+                if await anext(stream, None) is None:
+                    return "Streaming: the server sent no audio"
         except AudioCppError as err:
             return f"Streaming: {err}"
-        return "Streaming: the server sent no audio"
+        return None
 
 
 class STTSubentryFlow(_EngineSubentryFlow):
@@ -694,16 +682,23 @@ class STTSubentryFlow(_EngineSubentryFlow):
 
     _tasks = frozenset({TASK_ASR})
 
-    @property
-    def _can_end_speech(self) -> bool:
-        # Only a listed streaming model that declares the option can end a
-        # command on a pause (audio.cpp v0.9.8: GigaAM with a streaming VAD).
+    def _end_of_speech_range(self) -> tuple[int, int] | None:
+        """Return the pause field's bounds, or None to leave the field out.
+
+        Only a streaming model declaring the endpoint option can end a command
+        on a pause. A model the server no longer lists keeps the field while a
+        pause is stored, so a reconfigure does not silently drop it.
+        """
         model = self._model
-        return (
-            model is not None
-            and model.streaming
-            and model.param(ENDPOINT_OPTION) is not None
-        )
+        if model is None:
+            if CONF_END_OF_SPEECH in self._data:
+                return END_OF_SPEECH_MIN, END_OF_SPEECH_MAX
+            return None
+        if not model.streaming or (param := model.endpoint_param) is None:
+            return None
+        low = max(END_OF_SPEECH_MIN, int(param.min or 0))
+        high = int(param.max) if param.max and param.max > low else END_OF_SPEECH_MAX
+        return low, max(high, low)
 
     async def async_step_settings(
         self, user_input: dict[str, Any] | None = None
@@ -715,7 +710,7 @@ class STTSubentryFlow(_EngineSubentryFlow):
             data.setdefault(CONF_STREAMING, False)
             if not self._can_stream:
                 data[CONF_STREAMING] = False
-            if not (data[CONF_STREAMING] and self._can_end_speech):
+            if not (data[CONF_STREAMING] and self._end_of_speech_range()):
                 data.pop(CONF_END_OF_SPEECH, None)
             elif CONF_END_OF_SPEECH in data:
                 data[CONF_END_OF_SPEECH] = int(data[CONF_END_OF_SPEECH])
@@ -762,11 +757,11 @@ class STTSubentryFlow(_EngineSubentryFlow):
         fields[probatio.Optional(CONF_PROMPT)] = TextSelector(
             TextSelectorConfig(multiline=True)
         )
-        if self._can_end_speech:
+        if (pause_range := self._end_of_speech_range()) is not None:
             fields[probatio.Optional(CONF_END_OF_SPEECH)] = NumberSelector(
                 NumberSelectorConfig(
-                    min=100,
-                    max=5000,
+                    min=pause_range[0],
+                    max=pause_range[1],
                     step=50,
                     unit_of_measurement="ms",
                     mode=NumberSelectorMode.BOX,

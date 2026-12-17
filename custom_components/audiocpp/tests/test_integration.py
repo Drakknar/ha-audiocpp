@@ -137,6 +137,18 @@ def _entity(hass, domain_component, platform: str, subentry_id: str):
     return hass.data[domain_component].get_entity(entity_id)
 
 
+def _metadata(language: str) -> stt.SpeechMetadata:
+    """16 kHz mono 16-bit PCM, as Assist sends it."""
+    return stt.SpeechMetadata(
+        language=language,
+        format=stt.AudioFormats.WAV,
+        codec=stt.AudioCodecs.PCM,
+        bit_rate=stt.AudioBitRates.BITRATE_16,
+        sample_rate=stt.AudioSampleRates.SAMPLERATE_16000,
+        channel=stt.AudioChannels.CHANNEL_MONO,
+    )
+
+
 def _subentry(entry, kind) -> ConfigSubentry:
     return next(s for s in entry.subentries.values() if s.subentry_type == kind)
 
@@ -488,6 +500,7 @@ async def test_streaming_probe(hass: HomeAssistant, fake) -> None:
         result["flow_id"], settings
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY, result
+    await hass.async_block_till_done()
     assert [("stream_format" in r) for r in server.speech_requests] == [False, True]
 
     # With streaming off, only the plain request is made.
@@ -1360,14 +1373,7 @@ async def test_stt_live_and_file(hass: HomeAssistant, fake) -> None:
     assert result["type"] is FlowResultType.CREATE_ENTRY, result
     sub = _subentry(entry, "stt")
     entity = _entity(hass, stt.DATA_COMPONENT, "stt", sub.subentry_id)
-    metadata = stt.SpeechMetadata(
-        language="en-US",
-        format=stt.AudioFormats.WAV,
-        codec=stt.AudioCodecs.PCM,
-        bit_rate=stt.AudioBitRates.BITRATE_16,
-        sample_rate=stt.AudioSampleRates.SAMPLERATE_16000,
-        channel=stt.AudioChannels.CHANNEL_MONO,
-    )
+    metadata = _metadata("en-US")
 
     async def mic() -> AsyncGenerator[bytes]:
         for _ in range(5):
@@ -1473,14 +1479,7 @@ async def test_stt_end_of_speech(hass: HomeAssistant, fake) -> None:
     entity = _entity(hass, stt.DATA_COMPONENT, "stt", sub.subentry_id)
     assert entity.audio_processing.requires_external_vad is False
 
-    metadata = stt.SpeechMetadata(
-        language="en",
-        format=stt.AudioFormats.WAV,
-        codec=stt.AudioCodecs.PCM,
-        bit_rate=stt.AudioBitRates.BITRATE_16,
-        sample_rate=stt.AudioSampleRates.SAMPLERATE_16000,
-        channel=stt.AudioChannels.CHANNEL_MONO,
-    )
+    metadata = _metadata("en")
     sent = 0
 
     async def mic() -> AsyncGenerator[bytes]:

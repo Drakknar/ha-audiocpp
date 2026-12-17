@@ -2,6 +2,7 @@
 
 from collections.abc import AsyncGenerator, AsyncIterable
 from contextlib import aclosing
+from dataclasses import replace
 import logging
 from typing import TYPE_CHECKING, override
 
@@ -58,9 +59,8 @@ class AudioCppSTTEntity(stt.SpeechToTextEntity, AudioCppEntity):
         self._languages: list[str] = data[CONF_LANGUAGES]
         self._language_hint: str = data.get(CONF_LANGUAGE_HINT, LANGUAGE_HINT_NONE)
         self._prompt: str | None = data.get(CONF_PROMPT) or None
-        self._end_of_speech: int | None = (
-            data.get(CONF_END_OF_SPEECH) if self._streaming else None
-        )
+        # The flow stores it only for a streaming engine that can use it.
+        self._end_of_speech: int | None = data.get(CONF_END_OF_SPEECH)
 
     @property
     @override
@@ -68,11 +68,7 @@ class AudioCppSTTEntity(stt.SpeechToTextEntity, AudioCppEntity):
         """Detect the end of speech on the server when a pause is set."""
         if self._end_of_speech is None:
             return super().audio_processing
-        return stt.SpeechAudioProcessing(
-            requires_external_vad=False,
-            prefers_auto_gain_enabled=True,
-            prefers_noise_reduction_enabled=True,
-        )
+        return replace(super().audio_processing, requires_external_vad=False)
 
     @property
     @override

@@ -137,7 +137,7 @@ class FakeAudioCpp:
         self.app.router.add_post("/v1/audio/transcriptions", self.transcribe)
         self.app.router.add_post("/v1/audio/transcriptions/live", self.transcribe_live)
         self.app.router.add_post(
-            "/v1/audio/transcriptions/live/details", self.transcribe_live_details
+            "/v1/audio/transcriptions/live/details", self.transcribe_live
         )
 
     @web.middleware
@@ -246,7 +246,12 @@ class FakeAudioCpp:
         return web.json_response({"text": f" heard {frames} frames ", "timing": {}})
 
     async def transcribe_live(self, request: web.Request) -> web.StreamResponse:
-        """Record a live transcription and stream its text."""
+        """Record a live transcription and stream its text.
+
+        On the details route a "pause" after the third chunk closes a segment,
+        as a model with a streaming VAD does (chunking_strategy).
+        """
+        details = request.path.endswith("/details")
         # Headers go out before the body is read, as the real server does, so
         # this only works if the client reads and writes at the same time.
         response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
@@ -261,43 +266,19 @@ class FakeAudioCpp:
             # A whitespace-only delta, which leaves the transcript unchanged.
             blank = {"type": "transcript.text.delta", "delta": " "}
             await response.write(f"data: {json.dumps(blank)}\n\n".encode())
+            if details and chunks == 3:
+                segment = {"type": "transcript.text.segment", "id": "seg_0"}
+                await response.write(f"data: {json.dumps(segment)}\n\n".encode())
         self.live.append(
             {
                 **request.query,
                 "bytes": received,
                 "chunked": request.headers.get("Transfer-Encoding"),
+                "route": "details" if details else "live",
             }
         )
-        done = {"type": "transcript.text.done", "text": f"live {received} bytes"}
-        await response.write(f"data: {json.dumps(done)}\n\n".encode())
-        await response.write(b"data: [DONE]\n\n")
-        await response.write_eof()
-        return response
-
-    async def transcribe_live_details(self, request: web.Request) -> web.StreamResponse:
-        """Record a live details stream that closes a segment on a "pause".
-
-        After the third chunk it reports the end of a phrase, as a model with
-        a streaming VAD does after the silence set by chunking_strategy, and
-        keeps reading until the terminating chunk.
-        """
-        response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
-        await response.prepare(request)
-        received = 0
-        chunks = 0
-        async for chunk in request.content.iter_any():
-            received += len(chunk)
-            chunks += 1
-            if chunks == 1:
-                started = {"type": "input_audio_buffer.speech_started", "sample": 0}
-                await response.write(f"data: {json.dumps(started)}\n\n".encode())
-            delta = {"type": "transcript.text.delta", "delta": f"[{len(chunk)}]"}
-            await response.write(f"data: {json.dumps(delta)}\n\n".encode())
-            if chunks == 3:
-                segment = {"type": "transcript.text.segment", "id": "seg_0"}
-                await response.write(f"data: {json.dumps(segment)}\n\n".encode())
-        self.live.append({**request.query, "bytes": received, "route": "details"})
-        done = {"type": "transcript.text.done", "text": f"details {received} bytes"}
+        prefix = "details" if details else "live"
+        done = {"type": "transcript.text.done", "text": f"{prefix} {received} bytes"}
         await response.write(f"data: {json.dumps(done)}\n\n".encode())
         await response.write(b"data: [DONE]\n\n")
         await response.write_eof()

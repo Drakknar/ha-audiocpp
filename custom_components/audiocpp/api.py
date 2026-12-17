@@ -133,6 +133,14 @@ class ModelInfo:
         return self.param("instruct") or self.param("instruction")
 
     @property
+    def endpoint_param(self) -> ModelParam | None:
+        """Return the option that ends a live segment on a pause, if any.
+
+        The server turns ``chunking_strategy`` into it (v0.9.8: GigaAM).
+        """
+        return self.param("endpoint_silence_ms")
+
+    @property
     def speed_param(self) -> ModelParam | None:
         """Return the option behind the top-level ``speed`` field, if any.
 
@@ -585,11 +593,9 @@ class AudioCppClient:
         Yields ``(text, final)``: the transcript so far after each delta,
         then the full transcript once, with ``final`` True.
 
-        With ``end_of_speech_ms`` the details route ends a segment after that
-        much silence (``chunking_strategy``, the model's
-        ``endpoint_silence_ms``). The first closed segment or ``speech_stopped``
-        event ends the command: no more audio is sent, and the transcript
-        follows once the server has the terminating chunk.
+        With ``end_of_speech_ms`` the details route closes a segment after
+        that much silence; the first one ends the command and no more audio
+        is sent.
         """
         params = {
             "model": model,
