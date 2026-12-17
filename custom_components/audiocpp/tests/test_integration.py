@@ -457,6 +457,44 @@ async def test_streaming_tts(hass: HomeAssistant, fake) -> None:
         assert reader.getnframes() == len("Short test sentence here.")
 
 
+async def test_streaming_probe(hass: HomeAssistant, fake) -> None:
+    """Test that saving a streaming engine also checks the streaming endpoint."""
+    server, url = fake
+    entry = await _add_server(hass, url)
+    server.stream_error = "output gain does not support streaming"
+    settings = {
+        "name": "KITT",
+        "languages": ["en"],
+        "streaming": True,
+        "split_sentences": True,
+    }
+
+    # The plain request works, the streaming one is refused: not saved.
+    result = await _add_engine(hass, entry, "tts", "kitt-en", settings)
+    assert result["errors"] == {"base": "probe_failed"}
+    error = result["description_placeholders"]["error"]
+    assert error.startswith("Streaming: ") and "output gain" in error
+    assert [("stream_format" in r) for r in server.speech_requests] == [False, True]
+
+    # Once streaming works, the same form saves.
+    server.stream_error = None
+    server.speech_requests.clear()
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], settings
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY, result
+    assert [("stream_format" in r) for r in server.speech_requests] == [False, True]
+
+    # With streaming off, only the plain request is made.
+    server.stream_error = "output gain does not support streaming"
+    server.speech_requests.clear()
+    result = await _add_engine(
+        hass, entry, "tts", "kitt-en", {**settings, "streaming": False}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY, result
+    assert [("stream_format" in r) for r in server.speech_requests] == [False]
+
+
 async def test_voices_load_in_background(hass: HomeAssistant, fake) -> None:
     """A slow voice listing does not hold up setup; a failed one lists no voices."""
     server, url = fake

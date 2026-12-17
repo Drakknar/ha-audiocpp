@@ -7,6 +7,7 @@ streaming endpoints.
 """
 
 from collections.abc import Mapping
+from contextlib import aclosing
 import logging
 import re
 from typing import Any, override
@@ -657,7 +658,33 @@ class TTSSubentryFlow(_EngineSubentryFlow):
             return str(err)
         data[CONF_SAMPLE_RATE] = fmt.sample_rate
         data[CONF_CHANNELS] = fmt.channels
+        if data.get(CONF_STREAMING):
+            return await self._probe_stream(data)
         return None
+
+    async def _probe_stream(self, data: dict[str, Any]) -> str | None:
+        """Check that streaming works too, up to its first audio.
+
+        Some settings only fail on the streaming endpoint (audio.cpp v0.9.8
+        refuses output gain or limiting there), which would otherwise show up
+        at the first Assist reply. Closing after the first chunk ends the
+        request early.
+        """
+        try:
+            async with aclosing(
+                self._client.synthesize_stream(
+                    data[CONF_MODEL],
+                    styled(data.get(CONF_STYLE), PROBE_TEXT),
+                    voice=data.get(CONF_VOICE) or None,
+                    speed=data.get(CONF_SPEED),
+                    extra=speech_extra(data),
+                )
+            ) as stream:
+                async for _ in stream:
+                    return None
+        except AudioCppError as err:
+            return f"Streaming: {err}"
+        return "Streaming: the server sent no audio"
 
 
 class STTSubentryFlow(_EngineSubentryFlow):

@@ -121,6 +121,9 @@ class FakeAudioCpp:
         self.instruct_field = True
         # Set to make /health answer 503, as a server whose models are busy.
         self.busy = False
+        # Set to refuse streaming speech only, as audio.cpp v0.9.8 does for
+        # output gain or limiting.
+        self.stream_error: str | None = None
         self.app = web.Application(middlewares=[self._auth])
         self.app.router.add_get("/health", self.health)
         self.app.router.add_get("/v1/models", self.models)
@@ -189,6 +192,8 @@ class FakeAudioCpp:
             return _error(
                 500, "speech streaming requires a model configured with mode=streaming"
             )
+        if self.stream_error is not None:
+            return _error(400, self.stream_error)
         response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
         await response.prepare(request)
         if "FAIL" in text:
