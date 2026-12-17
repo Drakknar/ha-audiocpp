@@ -129,6 +129,8 @@ class FakeAudioCpp:
         # Set to refuse streaming speech only, as audio.cpp v0.9.8 does for
         # output gain or limiting.
         self.stream_error: str | None = None
+        # Live details: the chunk after which a segment closes (None: never).
+        self.segment_after: int | None = 3
         self.app = web.Application(middlewares=[self._auth])
         self.app.router.add_get("/health", self.health)
         self.app.router.add_get("/v1/models", self.models)
@@ -248,8 +250,9 @@ class FakeAudioCpp:
     async def transcribe_live(self, request: web.Request) -> web.StreamResponse:
         """Record a live transcription and stream its text.
 
-        On the details route a "pause" after the third chunk closes a segment,
-        as a model with a streaming VAD does (chunking_strategy).
+        On the details route a "pause" after ``segment_after`` chunks closes a
+        segment, as a model with a streaming VAD does (chunking_strategy). A
+        speech_stopped before any text comes first, as for a cough.
         """
         details = request.path.endswith("/details")
         # Headers go out before the body is read, as the real server does, so
@@ -261,12 +264,15 @@ class FakeAudioCpp:
         async for chunk in request.content.iter_any():
             received += len(chunk)
             chunks += 1
+            if details and chunks == 1:
+                stopped = {"type": "input_audio_buffer.speech_stopped", "sample": 0}
+                await response.write(f"data: {json.dumps(stopped)}\n\n".encode())
             delta = {"type": "transcript.text.delta", "delta": f"[{len(chunk)}]"}
             await response.write(f"data: {json.dumps(delta)}\n\n".encode())
             # A whitespace-only delta, which leaves the transcript unchanged.
             blank = {"type": "transcript.text.delta", "delta": " "}
             await response.write(f"data: {json.dumps(blank)}\n\n".encode())
-            if details and chunks == 3:
+            if details and chunks == self.segment_after:
                 segment = {"type": "transcript.text.segment", "id": "seg_0"}
                 await response.write(f"data: {json.dumps(segment)}\n\n".encode())
         self.live.append(

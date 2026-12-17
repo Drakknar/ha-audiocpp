@@ -14,6 +14,7 @@ from aiohttp.test_utils import TestServer
 import pytest
 import pytest_socket
 
+from custom_components.audiocpp import api
 from custom_components.audiocpp.api import AudioCppConnectionError, normalize_url
 from custom_components.audiocpp.const import DOMAIN
 from custom_components.audiocpp.diagnostics import (
@@ -1437,7 +1438,7 @@ async def test_stt_live_and_file(hass: HomeAssistant, fake) -> None:
     }
 
 
-async def test_stt_end_of_speech(hass: HomeAssistant, fake) -> None:
+async def test_stt_end_of_speech(hass: HomeAssistant, fake, monkeypatch) -> None:
     """Test the server-side end of speech for a model that declares it."""
     server, url = fake
     entry = await _add_server(hass, url)
@@ -1499,6 +1500,27 @@ async def test_stt_end_of_speech(hass: HomeAssistant, fake) -> None:
         '{"type": "server_vad", "silence_duration_ms": 600}'
     )
     assert 3 <= sent < 200 and live["bytes"] < 200 * 320
+
+    # A microphone that goes quiet without closing still gets its transcript.
+    server.live.clear()
+
+    async def quiet_mic() -> AsyncGenerator[bytes]:
+        for _ in range(3):
+            yield b"\x01\x00" * 160
+            await asyncio.sleep(0.01)  # one network read per chunk
+        await asyncio.Event().wait()
+
+    async with asyncio.timeout(5):
+        result = await entity.internal_async_process_audio_stream(metadata, quiet_mic())
+    assert result.text == "details 960 bytes"
+
+    # If the server never closes a segment, the length limit ends the command.
+    server.live.clear()
+    server.segment_after = None
+    monkeypatch.setattr(api, "MAX_COMMAND_SECONDS", 0.05)  # 1600 bytes
+    sent = 0
+    result = await entity.internal_async_process_audio_stream(metadata, mic())
+    assert result.text == "details 1600 bytes" and sent == 5
 
 
 async def test_language_hint_suggested_for_nemotron_transcribe(

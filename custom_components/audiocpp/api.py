@@ -13,6 +13,7 @@ Endpoints used, as documented in the server README:
   a model in streaming mode, so recognition runs while the user speaks.
 """
 
+import asyncio
 import base64
 import binascii
 from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator, Mapping
@@ -31,6 +32,8 @@ from .const import MODE_STREAMING, SAMPLE_WIDTH
 
 _LOGGER = logging.getLogger(__name__)
 
+# Longest live command when the server decides the end of speech.
+MAX_COMMAND_SECONDS = 30
 # Live details events that mark the end of a phrase (endpointing).
 _END_OF_SPEECH_EVENTS = frozenset(
     {"transcript.text.segment", "input_audio_buffer.speech_stopped"}
@@ -594,8 +597,9 @@ class AudioCppClient:
         then the full transcript once, with ``final`` True.
 
         With ``end_of_speech_ms`` the details route closes a segment after
-        that much silence; the first one ends the command and no more audio
-        is sent.
+        that much silence. The first one after some text ends the command at
+        once, even if the audio source has gone quiet; ``MAX_COMMAND_SECONDS``
+        of audio end it too, since Home Assistant then runs no VAD of its own.
         """
         params = {
             "model": model,
@@ -613,14 +617,36 @@ class AudioCppClient:
             params["chunking_strategy"] = json.dumps(
                 {"type": "server_vad", "silence_duration_ms": end_of_speech_ms}
             )
-        ended = False
+        stop = asyncio.Event()
 
         async def body() -> AsyncGenerator[bytes]:
             async for chunk in audio:
-                if ended:
-                    return
                 if chunk:
                     yield chunk
+
+        async def until_end_of_speech() -> AsyncGenerator[bytes]:
+            # Race each chunk against the server's end of speech, so a quiet
+            # source cannot hold the terminating chunk back.
+            limit = MAX_COMMAND_SECONDS * fmt.sample_rate * fmt.channels * 2
+            sent = 0
+            chunks = aiter(audio)
+            stopped = asyncio.ensure_future(stop.wait())
+            try:
+                while sent < limit:
+                    chunk = asyncio.ensure_future(anext(chunks, None))
+                    await asyncio.wait(
+                        {chunk, stopped}, return_when=asyncio.FIRST_COMPLETED
+                    )
+                    if not chunk.done():
+                        chunk.cancel()
+                        return
+                    if (data := chunk.result()) is None:
+                        return
+                    if data:
+                        sent += len(data)
+                        yield data
+            finally:
+                stopped.cancel()
 
         text = ""
         async with (
@@ -628,7 +654,7 @@ class AudioCppClient:
                 "POST",
                 path,
                 params=params,
-                data=body(),
+                data=body() if end_of_speech_ms is None else until_end_of_speech(),
                 headers={
                     "Content-Type": "application/octet-stream",
                     "Accept": "text/event-stream",
@@ -642,8 +668,8 @@ class AudioCppClient:
                     if delta := str(event.get("delta") or ""):
                         text += delta
                         yield text, False
-                elif event_type in _END_OF_SPEECH_EVENTS:
-                    ended = True
+                elif event_type in _END_OF_SPEECH_EVENTS and text.strip():
+                    stop.set()
                 elif event_type == "transcript.text.done":
                     yield str(event.get("text") or ""), True
                     return
