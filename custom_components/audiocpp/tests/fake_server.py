@@ -33,6 +33,7 @@ MODELS = [
         "task": "asr",
         "mode": "offline",
     },
+    {"id": "gigaam-stream", "family": "gigaam_asr", "task": "asr", "mode": "streaming"},
 ]
 # Request options each model declares (``include_params``, audio.cpp v0.9.1+).
 PARAMS = {
@@ -73,6 +74,10 @@ PARAMS = {
     "nemotron-stream": [],
     "parakeet": [],
     "nemotron-transcribe": [{"name": "language", "type": "string"}],
+    "gigaam-stream": [
+        {"name": "return_timestamps", "type": "bool"},
+        {"name": "endpoint_silence_ms", "type": "int", "min": 0},
+    ],
 }
 
 
@@ -121,6 +126,11 @@ class FakeAudioCpp:
         self.instruct_field = True
         # Set to make /health answer 503, as a server whose models are busy.
         self.busy = False
+        # Set to refuse streaming speech only, as audio.cpp v0.9.8 does for
+        # output gain or limiting.
+        self.stream_error: str | None = None
+        # Live details: the chunk after which a segment closes (None: never).
+        self.segment_after: int | None = 3
         self.app = web.Application(middlewares=[self._auth])
         self.app.router.add_get("/health", self.health)
         self.app.router.add_get("/v1/models", self.models)
@@ -128,6 +138,9 @@ class FakeAudioCpp:
         self.app.router.add_post("/v1/audio/speech", self.speech)
         self.app.router.add_post("/v1/audio/transcriptions", self.transcribe)
         self.app.router.add_post("/v1/audio/transcriptions/live", self.transcribe_live)
+        self.app.router.add_post(
+            "/v1/audio/transcriptions/live/details", self.transcribe_live
+        )
 
     @web.middleware
     async def _auth(self, request: web.Request, handler):
@@ -189,6 +202,8 @@ class FakeAudioCpp:
             return _error(
                 500, "speech streaming requires a model configured with mode=streaming"
             )
+        if self.stream_error is not None:
+            return _error(400, self.stream_error)
         response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
         await response.prepare(request)
         if "FAIL" in text:
@@ -233,7 +248,13 @@ class FakeAudioCpp:
         return web.json_response({"text": f" heard {frames} frames ", "timing": {}})
 
     async def transcribe_live(self, request: web.Request) -> web.StreamResponse:
-        """Record a live transcription and stream its text."""
+        """Record a live transcription and stream its text.
+
+        On the details route a "pause" after ``segment_after`` chunks closes a
+        segment, as a model with a streaming VAD does (chunking_strategy). A
+        speech_stopped before any text comes first, as for a cough.
+        """
+        details = request.path.endswith("/details")
         # Headers go out before the body is read, as the real server does, so
         # this only works if the client reads and writes at the same time.
         response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
@@ -243,19 +264,27 @@ class FakeAudioCpp:
         async for chunk in request.content.iter_any():
             received += len(chunk)
             chunks += 1
+            if details and chunks == 1:
+                stopped = {"type": "input_audio_buffer.speech_stopped", "sample": 0}
+                await response.write(f"data: {json.dumps(stopped)}\n\n".encode())
             delta = {"type": "transcript.text.delta", "delta": f"[{len(chunk)}]"}
             await response.write(f"data: {json.dumps(delta)}\n\n".encode())
             # A whitespace-only delta, which leaves the transcript unchanged.
             blank = {"type": "transcript.text.delta", "delta": " "}
             await response.write(f"data: {json.dumps(blank)}\n\n".encode())
+            if details and chunks == self.segment_after:
+                segment = {"type": "transcript.text.segment", "id": "seg_0"}
+                await response.write(f"data: {json.dumps(segment)}\n\n".encode())
         self.live.append(
             {
                 **request.query,
                 "bytes": received,
                 "chunked": request.headers.get("Transfer-Encoding"),
+                "route": "details" if details else "live",
             }
         )
-        done = {"type": "transcript.text.done", "text": f"live {received} bytes"}
+        prefix = "details" if details else "live"
+        done = {"type": "transcript.text.done", "text": f"{prefix} {received} bytes"}
         await response.write(f"data: {json.dumps(done)}\n\n".encode())
         await response.write(b"data: [DONE]\n\n")
         await response.write_eof()

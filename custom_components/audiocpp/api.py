@@ -13,6 +13,7 @@ Endpoints used, as documented in the server README:
   a model in streaming mode, so recognition runs while the user speaks.
 """
 
+import asyncio
 import base64
 import binascii
 from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator, Mapping
@@ -30,6 +31,13 @@ import aiohttp
 from .const import MODE_STREAMING, SAMPLE_WIDTH
 
 _LOGGER = logging.getLogger(__name__)
+
+# Longest live command when the server decides the end of speech.
+MAX_COMMAND_SECONDS = 30
+# Live details events that mark the end of a phrase (endpointing).
+_END_OF_SPEECH_EVENTS = frozenset(
+    {"transcript.text.segment", "input_audio_buffer.speech_stopped"}
+)
 
 CONNECT_TIMEOUT = 10
 # A model configured with ``lazy_load`` is loaded by its first request, which
@@ -126,6 +134,14 @@ class ModelInfo:
         name it ``instruct`` or ``instruction``.
         """
         return self.param("instruct") or self.param("instruction")
+
+    @property
+    def endpoint_param(self) -> ModelParam | None:
+        """Return the option that ends a live segment on a pause, if any.
+
+        The server turns ``chunking_strategy`` into it (v0.9.8: GigaAM).
+        """
+        return self.param("endpoint_silence_ms")
 
     @property
     def speed_param(self) -> ModelParam | None:
@@ -567,6 +583,7 @@ class AudioCppClient:
         *,
         language: str | None = None,
         prompt: str | None = None,
+        end_of_speech_ms: int | None = None,
     ) -> AsyncGenerator[tuple[str, bool]]:
         """Stream 16-bit PCM to a streaming model while it is captured.
 
@@ -578,6 +595,11 @@ class AudioCppClient:
 
         Yields ``(text, final)``: the transcript so far after each delta,
         then the full transcript once, with ``final`` True.
+
+        With ``end_of_speech_ms`` the details route closes a segment after
+        that much silence. The first one after some text ends the command at
+        once, even if the audio source has gone quiet; ``MAX_COMMAND_SECONDS``
+        of audio end it too, since Home Assistant then runs no VAD of its own.
         """
         params = {
             "model": model,
@@ -589,19 +611,50 @@ class AudioCppClient:
             params["language"] = language
         if prompt:
             params["prompt"] = prompt
+        path = "/v1/audio/transcriptions/live"
+        if end_of_speech_ms is not None:
+            path += "/details"
+            params["chunking_strategy"] = json.dumps(
+                {"type": "server_vad", "silence_duration_ms": end_of_speech_ms}
+            )
+        stop = asyncio.Event()
 
         async def body() -> AsyncGenerator[bytes]:
             async for chunk in audio:
                 if chunk:
                     yield chunk
 
+        async def until_end_of_speech() -> AsyncGenerator[bytes]:
+            # Race each chunk against the server's end of speech, so a quiet
+            # source cannot hold the terminating chunk back.
+            limit = MAX_COMMAND_SECONDS * fmt.sample_rate * fmt.channels * 2
+            sent = 0
+            chunks = aiter(audio)
+            stopped = asyncio.ensure_future(stop.wait())
+            try:
+                while sent < limit:
+                    chunk = asyncio.ensure_future(anext(chunks, None))
+                    await asyncio.wait(
+                        {chunk, stopped}, return_when=asyncio.FIRST_COMPLETED
+                    )
+                    if not chunk.done():
+                        chunk.cancel()
+                        return
+                    if (data := chunk.result()) is None:
+                        return
+                    if data:
+                        sent += len(data)
+                        yield data
+            finally:
+                stopped.cancel()
+
         text = ""
         async with (
             self._request(
                 "POST",
-                "/v1/audio/transcriptions/live",
+                path,
                 params=params,
-                data=body(),
+                data=body() if end_of_speech_ms is None else until_end_of_speech(),
                 headers={
                     "Content-Type": "application/octet-stream",
                     "Accept": "text/event-stream",
@@ -615,6 +668,8 @@ class AudioCppClient:
                     if delta := str(event.get("delta") or ""):
                         text += delta
                         yield text, False
+                elif event_type in _END_OF_SPEECH_EVENTS and text.strip():
+                    stop.set()
                 elif event_type == "transcript.text.done":
                     yield str(event.get("text") or ""), True
                     return

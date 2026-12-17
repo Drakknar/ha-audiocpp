@@ -14,6 +14,7 @@ from aiohttp.test_utils import TestServer
 import pytest
 import pytest_socket
 
+from custom_components.audiocpp import api
 from custom_components.audiocpp.api import AudioCppConnectionError, normalize_url
 from custom_components.audiocpp.const import DOMAIN
 from custom_components.audiocpp.diagnostics import (
@@ -101,7 +102,12 @@ async def _add_engine(hass, entry, kind: str, model: str, settings: dict):
     ]
     expected = {
         "tts": ["kitt-en", "kokoro", "chatterbox-italian", "voxcpm2"],
-        "stt": ["nemotron-stream", "parakeet", "nemotron-transcribe"],
+        "stt": [
+            "nemotron-stream",
+            "parakeet",
+            "nemotron-transcribe",
+            "gigaam-stream",
+        ],
     }
     assert listed == expected[kind]
     result = await hass.config_entries.subentries.async_configure(
@@ -130,6 +136,18 @@ def _entity(hass, domain_component, platform: str, subentry_id: str):
     entity_id = er.async_get(hass).async_get_entity_id(platform, DOMAIN, subentry_id)
     assert entity_id, f"no {platform} entity for {subentry_id}"
     return hass.data[domain_component].get_entity(entity_id)
+
+
+def _metadata(language: str) -> stt.SpeechMetadata:
+    """16 kHz mono 16-bit PCM, as Assist sends it."""
+    return stt.SpeechMetadata(
+        language=language,
+        format=stt.AudioFormats.WAV,
+        codec=stt.AudioCodecs.PCM,
+        bit_rate=stt.AudioBitRates.BITRATE_16,
+        sample_rate=stt.AudioSampleRates.SAMPLERATE_16000,
+        channel=stt.AudioChannels.CHANNEL_MONO,
+    )
 
 
 def _subentry(entry, kind) -> ConfigSubentry:
@@ -455,6 +473,45 @@ async def test_streaming_tts(hass: HomeAssistant, fake) -> None:
     )
     with wave.open(io.BytesIO(data), "rb") as reader:
         assert reader.getnframes() == len("Short test sentence here.")
+
+
+async def test_streaming_probe(hass: HomeAssistant, fake) -> None:
+    """Test that saving a streaming engine also checks the streaming endpoint."""
+    server, url = fake
+    entry = await _add_server(hass, url)
+    server.stream_error = "output gain does not support streaming"
+    settings = {
+        "name": "KITT",
+        "languages": ["en"],
+        "streaming": True,
+        "split_sentences": True,
+    }
+
+    # The plain request works, the streaming one is refused: not saved.
+    result = await _add_engine(hass, entry, "tts", "kitt-en", settings)
+    assert result["errors"] == {"base": "probe_failed"}
+    error = result["description_placeholders"]["error"]
+    assert error.startswith("Streaming: ") and "output gain" in error
+    assert [("stream_format" in r) for r in server.speech_requests] == [False, True]
+
+    # Once streaming works, the same form saves.
+    server.stream_error = None
+    server.speech_requests.clear()
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], settings
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY, result
+    await hass.async_block_till_done()
+    assert [("stream_format" in r) for r in server.speech_requests] == [False, True]
+
+    # With streaming off, only the plain request is made.
+    server.stream_error = "output gain does not support streaming"
+    server.speech_requests.clear()
+    result = await _add_engine(
+        hass, entry, "tts", "kitt-en", {**settings, "streaming": False}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY, result
+    assert [("stream_format" in r) for r in server.speech_requests] == [False]
 
 
 async def test_voices_load_in_background(hass: HomeAssistant, fake) -> None:
@@ -1317,14 +1374,7 @@ async def test_stt_live_and_file(hass: HomeAssistant, fake) -> None:
     assert result["type"] is FlowResultType.CREATE_ENTRY, result
     sub = _subentry(entry, "stt")
     entity = _entity(hass, stt.DATA_COMPONENT, "stt", sub.subentry_id)
-    metadata = stt.SpeechMetadata(
-        language="en-US",
-        format=stt.AudioFormats.WAV,
-        codec=stt.AudioCodecs.PCM,
-        bit_rate=stt.AudioBitRates.BITRATE_16,
-        sample_rate=stt.AudioSampleRates.SAMPLERATE_16000,
-        channel=stt.AudioChannels.CHANNEL_MONO,
-    )
+    metadata = _metadata("en-US")
 
     async def mic() -> AsyncGenerator[bytes]:
         for _ in range(5):
@@ -1386,6 +1436,91 @@ async def test_stt_live_and_file(hass: HomeAssistant, fake) -> None:
         "frames": 800,
         "rate": 16000,
     }
+
+
+async def test_stt_end_of_speech(hass: HomeAssistant, fake, monkeypatch) -> None:
+    """Test the server-side end of speech for a model that declares it."""
+    server, url = fake
+    entry = await _add_server(hass, url)
+    assert "end_of_speech_ms" not in await _settings_schema(
+        hass, entry, "stt", "nemotron-stream"
+    )
+    assert "end_of_speech_ms" in await _settings_schema(
+        hass, entry, "stt", "gigaam-stream"
+    )
+
+    # Streaming off: the pause is dropped, Home Assistant keeps its own VAD.
+    settings = {
+        "name": "GigaAM",
+        "languages": ["en"],
+        "streaming": False,
+        "language_hint": "none",
+        "end_of_speech_ms": 600.0,
+    }
+    result = await _add_engine(hass, entry, "stt", "gigaam-stream", settings)
+    assert result["type"] is FlowResultType.CREATE_ENTRY, result
+    sub = _subentry(entry, "stt")
+    assert "end_of_speech_ms" not in sub.data
+    entity = _entity(hass, stt.DATA_COMPONENT, "stt", sub.subentry_id)
+    assert entity.audio_processing.requires_external_vad is True
+
+    result = await hass.config_entries.subentries.async_init(
+        (entry.entry_id, "stt"),
+        context={"source": "reconfigure", "subentry_id": sub.subentry_id},
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"model": "gigaam-stream"}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {**settings, "streaming": True}
+    )
+    assert result["reason"] == "reconfigure_successful", result
+    await hass.async_block_till_done()
+    assert _subentry(entry, "stt").data["end_of_speech_ms"] == 600
+    entity = _entity(hass, stt.DATA_COMPONENT, "stt", sub.subentry_id)
+    assert entity.audio_processing.requires_external_vad is False
+
+    metadata = _metadata("en")
+    sent = 0
+
+    async def mic() -> AsyncGenerator[bytes]:
+        # A microphone that would keep going: the server's pause ends it.
+        nonlocal sent
+        for _ in range(200):
+            sent += 1
+            yield b"\x01\x00" * 160
+            await asyncio.sleep(0.01)
+
+    result = await entity.internal_async_process_audio_stream(metadata, mic())
+    assert result.result is stt.SpeechResultState.SUCCESS
+    assert result.text.startswith("details ")
+    (live,) = server.live
+    assert live["route"] == "details"
+    assert live["chunking_strategy"] == (
+        '{"type": "server_vad", "silence_duration_ms": 600}'
+    )
+    assert 3 <= sent < 200 and live["bytes"] < 200 * 320
+
+    # A microphone that goes quiet without closing still gets its transcript.
+    server.live.clear()
+
+    async def quiet_mic() -> AsyncGenerator[bytes]:
+        for _ in range(3):
+            yield b"\x01\x00" * 160
+            await asyncio.sleep(0.01)  # one network read per chunk
+        await asyncio.Event().wait()
+
+    async with asyncio.timeout(5):
+        result = await entity.internal_async_process_audio_stream(metadata, quiet_mic())
+    assert result.text == "details 960 bytes"
+
+    # If the server never closes a segment, the length limit ends the command.
+    server.live.clear()
+    server.segment_after = None
+    monkeypatch.setattr(api, "MAX_COMMAND_SECONDS", 0.05)  # 1600 bytes
+    sent = 0
+    result = await entity.internal_async_process_audio_stream(metadata, mic())
+    assert result.text == "details 1600 bytes" and sent == 5
 
 
 async def test_language_hint_suggested_for_nemotron_transcribe(

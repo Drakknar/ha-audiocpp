@@ -38,6 +38,8 @@ CONF_CALL_OPTIONS: Final = "call_options"
 CONF_SAMPLE_RATE: Final = "sample_rate"
 CONF_CHANNELS: Final = "channels"
 CONF_LANGUAGE_HINT: Final = "language_hint"
+# Pause that ends a live voice command, for models declaring this option.
+CONF_END_OF_SPEECH: Final = "end_of_speech_ms"
 
 # How the pipeline language is passed to an ASR model. Models differ: the
 # server docs show both ``en`` and ``en-US``, and a model that takes no
