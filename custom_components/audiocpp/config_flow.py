@@ -59,6 +59,7 @@ from .api import (
 from .const import (
     CONF_CALL_OPTIONS,
     CONF_CHANNELS,
+    CONF_END_OF_SPEECH,
     CONF_EXTRA_OPTIONS,
     CONF_INSTRUCTION,
     CONF_INSTRUCTION_OPTION,
@@ -71,6 +72,7 @@ from .const import (
     CONF_STYLE,
     CONF_VOICE,
     DOMAIN,
+    ENDPOINT_OPTION,
     LANGUAGE_HINT_CODE,
     LANGUAGE_HINT_NONE,
     LANGUAGE_HINTS,
@@ -692,6 +694,17 @@ class STTSubentryFlow(_EngineSubentryFlow):
 
     _tasks = frozenset({TASK_ASR})
 
+    @property
+    def _can_end_speech(self) -> bool:
+        # Only a listed streaming model that declares the option can end a
+        # command on a pause (audio.cpp v0.9.8: GigaAM with a streaming VAD).
+        model = self._model
+        return (
+            model is not None
+            and model.streaming
+            and model.param(ENDPOINT_OPTION) is not None
+        )
+
     async def async_step_settings(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
@@ -702,6 +715,10 @@ class STTSubentryFlow(_EngineSubentryFlow):
             data.setdefault(CONF_STREAMING, False)
             if not self._can_stream:
                 data[CONF_STREAMING] = False
+            if not (data[CONF_STREAMING] and self._can_end_speech):
+                data.pop(CONF_END_OF_SPEECH, None)
+            elif CONF_END_OF_SPEECH in data:
+                data[CONF_END_OF_SPEECH] = int(data[CONF_END_OF_SPEECH])
             if error := self._check_languages(data[CONF_LANGUAGES]):
                 errors[CONF_LANGUAGES] = error
             else:
@@ -745,6 +762,16 @@ class STTSubentryFlow(_EngineSubentryFlow):
         fields[probatio.Optional(CONF_PROMPT)] = TextSelector(
             TextSelectorConfig(multiline=True)
         )
+        if self._can_end_speech:
+            fields[probatio.Optional(CONF_END_OF_SPEECH)] = NumberSelector(
+                NumberSelectorConfig(
+                    min=100,
+                    max=5000,
+                    step=50,
+                    unit_of_measurement="ms",
+                    mode=NumberSelectorMode.BOX,
+                )
+            )
         return self.async_show_form(
             step_id="settings",
             data_schema=self.add_suggested_values_to_schema(

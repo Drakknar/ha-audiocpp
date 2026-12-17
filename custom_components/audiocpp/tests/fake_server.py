@@ -33,6 +33,7 @@ MODELS = [
         "task": "asr",
         "mode": "offline",
     },
+    {"id": "gigaam-stream", "family": "gigaam_asr", "task": "asr", "mode": "streaming"},
 ]
 # Request options each model declares (``include_params``, audio.cpp v0.9.1+).
 PARAMS = {
@@ -73,6 +74,10 @@ PARAMS = {
     "nemotron-stream": [],
     "parakeet": [],
     "nemotron-transcribe": [{"name": "language", "type": "string"}],
+    "gigaam-stream": [
+        {"name": "return_timestamps", "type": "bool"},
+        {"name": "endpoint_silence_ms", "type": "int", "min": 0},
+    ],
 }
 
 
@@ -131,6 +136,9 @@ class FakeAudioCpp:
         self.app.router.add_post("/v1/audio/speech", self.speech)
         self.app.router.add_post("/v1/audio/transcriptions", self.transcribe)
         self.app.router.add_post("/v1/audio/transcriptions/live", self.transcribe_live)
+        self.app.router.add_post(
+            "/v1/audio/transcriptions/live/details", self.transcribe_live_details
+        )
 
     @web.middleware
     async def _auth(self, request: web.Request, handler):
@@ -261,6 +269,35 @@ class FakeAudioCpp:
             }
         )
         done = {"type": "transcript.text.done", "text": f"live {received} bytes"}
+        await response.write(f"data: {json.dumps(done)}\n\n".encode())
+        await response.write(b"data: [DONE]\n\n")
+        await response.write_eof()
+        return response
+
+    async def transcribe_live_details(self, request: web.Request) -> web.StreamResponse:
+        """Record a live details stream that closes a segment on a "pause".
+
+        After the third chunk it reports the end of a phrase, as a model with
+        a streaming VAD does after the silence set by chunking_strategy, and
+        keeps reading until the terminating chunk.
+        """
+        response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
+        await response.prepare(request)
+        received = 0
+        chunks = 0
+        async for chunk in request.content.iter_any():
+            received += len(chunk)
+            chunks += 1
+            if chunks == 1:
+                started = {"type": "input_audio_buffer.speech_started", "sample": 0}
+                await response.write(f"data: {json.dumps(started)}\n\n".encode())
+            delta = {"type": "transcript.text.delta", "delta": f"[{len(chunk)}]"}
+            await response.write(f"data: {json.dumps(delta)}\n\n".encode())
+            if chunks == 3:
+                segment = {"type": "transcript.text.segment", "id": "seg_0"}
+                await response.write(f"data: {json.dumps(segment)}\n\n".encode())
+        self.live.append({**request.query, "bytes": received, "route": "details"})
+        done = {"type": "transcript.text.done", "text": f"details {received} bytes"}
         await response.write(f"data: {json.dumps(done)}\n\n".encode())
         await response.write(b"data: [DONE]\n\n")
         await response.write_eof()

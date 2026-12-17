@@ -13,6 +13,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .api import AudioCppError, PcmFormat, build_wav
 from .const import (
+    CONF_END_OF_SPEECH,
     CONF_LANGUAGE_HINT,
     CONF_LANGUAGES,
     CONF_STREAMING,
@@ -57,6 +58,21 @@ class AudioCppSTTEntity(stt.SpeechToTextEntity, AudioCppEntity):
         self._languages: list[str] = data[CONF_LANGUAGES]
         self._language_hint: str = data.get(CONF_LANGUAGE_HINT, LANGUAGE_HINT_NONE)
         self._prompt: str | None = data.get(CONF_PROMPT) or None
+        self._end_of_speech: int | None = (
+            data.get(CONF_END_OF_SPEECH) if self._streaming else None
+        )
+
+    @property
+    @override
+    def audio_processing(self) -> stt.SpeechAudioProcessing:
+        """Detect the end of speech on the server when a pause is set."""
+        if self._end_of_speech is None:
+            return super().audio_processing
+        return stt.SpeechAudioProcessing(
+            requires_external_vad=False,
+            prefers_auto_gain_enabled=True,
+            prefers_noise_reduction_enabled=True,
+        )
 
     @property
     @override
@@ -120,7 +136,12 @@ class AudioCppSTTEntity(stt.SpeechToTextEntity, AudioCppEntity):
             if self._streaming:
                 async with aclosing(
                     self.client.transcribe_live(
-                        self.model, stream, fmt, language=language, prompt=self._prompt
+                        self.model,
+                        stream,
+                        fmt,
+                        language=language,
+                        prompt=self._prompt,
+                        end_of_speech_ms=self._end_of_speech,
                     )
                 ) as results:
                     sent = ""

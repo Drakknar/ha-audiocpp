@@ -135,13 +135,15 @@
             "languages": "Languages",
             "streaming": "Use the live streaming endpoint",
             "language_hint": "Language sent to the model",
-            "prompt": "Recognition prompt"
+            "prompt": "Recognition prompt",
+            "end_of_speech_ms": "End the command after this pause"
           },
           "data_description": {
             "languages": "Languages this engine offers to Home Assistant.",
             "streaming": "Send audio while it is captured (/v1/audio/transcriptions/live), so the model decodes as you speak. Off uploads the whole recording when you stop. Only offered for models the server runs with mode streaming.",
             "language_hint": "Whether to pass the conversation language to the model. Some models take none and reject the field. Nemotron Transcribe takes a language code such as en, so it is suggested for it.",
-            "prompt": "Optional context such as names or hotwords, for models that support it."
+            "prompt": "Optional context such as names or hotwords, for models that support it.",
+            "end_of_speech_ms": "With streaming on, the server decides when you have stopped speaking instead of Home Assistant: the command ends after this much silence. Only offered for models that declare endpoint_silence_ms (GigaAM, which also needs a streaming VAD in its server.json session options). Leave empty to let Home Assistant detect the end of speech."
           }
         }
       }

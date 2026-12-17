@@ -31,6 +31,11 @@ from .const import MODE_STREAMING, SAMPLE_WIDTH
 
 _LOGGER = logging.getLogger(__name__)
 
+# Live details events that mark the end of a phrase (endpointing).
+_END_OF_SPEECH_EVENTS = frozenset(
+    {"transcript.text.segment", "input_audio_buffer.speech_stopped"}
+)
+
 CONNECT_TIMEOUT = 10
 # A model configured with ``lazy_load`` is loaded by its first request, which
 # can take minutes on a large model, so reads get a generous bound.
@@ -567,6 +572,7 @@ class AudioCppClient:
         *,
         language: str | None = None,
         prompt: str | None = None,
+        end_of_speech_ms: int | None = None,
     ) -> AsyncGenerator[tuple[str, bool]]:
         """Stream 16-bit PCM to a streaming model while it is captured.
 
@@ -578,6 +584,12 @@ class AudioCppClient:
 
         Yields ``(text, final)``: the transcript so far after each delta,
         then the full transcript once, with ``final`` True.
+
+        With ``end_of_speech_ms`` the details route ends a segment after that
+        much silence (``chunking_strategy``, the model's
+        ``endpoint_silence_ms``). The first closed segment or ``speech_stopped``
+        event ends the command: no more audio is sent, and the transcript
+        follows once the server has the terminating chunk.
         """
         params = {
             "model": model,
@@ -589,9 +601,18 @@ class AudioCppClient:
             params["language"] = language
         if prompt:
             params["prompt"] = prompt
+        path = "/v1/audio/transcriptions/live"
+        if end_of_speech_ms is not None:
+            path += "/details"
+            params["chunking_strategy"] = json.dumps(
+                {"type": "server_vad", "silence_duration_ms": end_of_speech_ms}
+            )
+        ended = False
 
         async def body() -> AsyncGenerator[bytes]:
             async for chunk in audio:
+                if ended:
+                    return
                 if chunk:
                     yield chunk
 
@@ -599,7 +620,7 @@ class AudioCppClient:
         async with (
             self._request(
                 "POST",
-                "/v1/audio/transcriptions/live",
+                path,
                 params=params,
                 data=body(),
                 headers={
@@ -615,6 +636,8 @@ class AudioCppClient:
                     if delta := str(event.get("delta") or ""):
                         text += delta
                         yield text, False
+                elif event_type in _END_OF_SPEECH_EVENTS:
+                    ended = True
                 elif event_type == "transcript.text.done":
                     yield str(event.get("text") or ""), True
                     return
