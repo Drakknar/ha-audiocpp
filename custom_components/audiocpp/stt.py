@@ -145,3 +145,21 @@ class AudioCppSTTEntity(stt.SpeechToTextEntity, AudioCppEntity):
             yield stt.SpeechResult(None, stt.SpeechResultState.ERROR)
             return
         yield stt.SpeechResult(text.strip(), stt.SpeechResultState.SUCCESS)
+
+    @override
+    async def async_process_audio_stream(
+        self, metadata: stt.SpeechMetadata, stream: AsyncIterable[bytes]
+    ) -> stt.SpeechResult:
+        """Transcribe the audio stream and return only the final result.
+
+        Home Assistant itself calls the streaming method above, but some
+        integrations call this older one directly (Tater Satellite's STT wake
+        check does), and its base raises NotImplementedError.
+        """
+        async with aclosing(
+            self.async_process_audio_stream_with_progress(metadata, stream)
+        ) as results:
+            async for result in results:
+                if isinstance(result, stt.SpeechResult):
+                    return result
+        return stt.SpeechResult(None, stt.SpeechResultState.ERROR)

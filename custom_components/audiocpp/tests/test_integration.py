@@ -1350,6 +1350,12 @@ async def test_stt_live_and_file(hass: HomeAssistant, fake) -> None:
     assert live["language"] == "en-US" and live["prompt"] == "KITT, Michael"
     assert live["chunked"] == "chunked"
 
+    # The older final-result-only method, which some integrations call
+    # directly instead of going through Home Assistant's entry points.
+    result = await entity.async_process_audio_stream(metadata, mic())
+    assert result == stt.SpeechResult("live 1600 bytes", stt.SpeechResultState.SUCCESS)
+    assert len(server.live) == 2
+
     # Same model, file upload instead of live.
     result = await hass.config_entries.subentries.async_init(
         (entry.entry_id, "stt"),
