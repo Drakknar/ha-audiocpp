@@ -42,7 +42,9 @@ jobs:
           uv pip install "homeassistant==$ha" "pytest-homeassistant==$ha"
           constraints=$("$VIRTUAL_ENV/bin/python" -c 'import importlib.util, pathlib; print(pathlib.Path(importlib.util.find_spec("homeassistant").origin).parent / "package_constraints.txt")')
           test -f "$constraints"
-          uv pip install -c "$constraints" mutagen ha-ffmpeg
+          # The harness mocks habluetooth internals, so it needs the version this Home
+          # Assistant pins (habluetooth 10 dropped util.recover_adapter, December 2026).
+          uv pip install -c "$constraints" "pytest-homeassistant[bluetooth]==$ha" mutagen ha-ffmpeg
 
       - name: pytest (minimum Home Assistant)
         working-directory: custom_components/audiocpp
