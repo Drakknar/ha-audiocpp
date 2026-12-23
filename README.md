@@ -44,7 +44,7 @@ Copy `custom_components/audiocpp` into your Home Assistant `config/custom_compon
 
 | Setting | What it does |
 |---|---|
-| Languages | The languages this engine offers to Home Assistant; the first is the default. audio.cpp doesn't report what a model speaks, so pick what your model and voice actually support. |
+| Languages | The languages this engine offers to Home Assistant; the first is the default. With audio.cpp v0.9.9 or later the list offers the languages the model's spec names, and a new engine starts with the one matching Home Assistant's language; pick what your model and voice actually support. |
 | Voice | A voice id or a voice preset from the server config. Leave empty to use the model's `default_voice_preset`. |
 | Use the streaming endpoint | Receive audio while it is generated. Only offered for models the server runs with `mode: streaming`. |
 | Synthesize sentence by sentence | Start speaking after the first sentence instead of waiting for the whole reply. On by default. |
@@ -88,7 +88,7 @@ Values from a template or a text field arrive as text and are converted to the d
 
 | Setting | What it does |
 |---|---|
-| Languages | The languages this engine offers to Home Assistant. |
+| Languages | The languages this engine offers to Home Assistant. With audio.cpp v0.9.9 or later the list offers the languages the model's spec names (Nemotron lists regional tags such as `en-US`). |
 | Use the live streaming endpoint | Send audio while it is captured, so the model decodes as you speak. Only offered for models the server runs with `mode: streaming`. |
 | Language sent to the model | Nothing (default), a language code (`en`), or a full tag (`en-US`). Some models reject a language field. For Nemotron Transcribe the form suggests the language code, which the server turns into a language hint for the model (audio.cpp builds before v0.9.4 pass a full tag through unmapped). |
 | Recognition prompt | Optional context such as names or hotwords, for models that support it. |

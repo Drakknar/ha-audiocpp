@@ -116,6 +116,12 @@ class ModelInfo:
     # on older servers). Only shown in diagnostics.
     device: int | None = None
     configured: bool | None = None
+    # From the model's spec (``include_spec``, audio.cpp v0.9.9+); empty on
+    # older servers. The languages are as the spec writes them: mostly
+    # BCP-47 tags (en, en-US), but also entries such as "auto".
+    display_name: str = ""
+    description: str = ""
+    languages: tuple[str, ...] = ()
 
     @property
     def streaming(self) -> bool:
@@ -270,6 +276,37 @@ def _parse_params(rows: Any) -> tuple[ModelParam, ...] | None:
             )
         )
     return tuple(params)
+
+
+def _text(value: Any) -> str:
+    return value if isinstance(value, str) else ""
+
+
+def _model_info(entry: dict[str, Any]) -> ModelInfo:
+    """Build a model from a ``/v1/models`` entry."""
+    spec = entry.get("spec")
+    if not isinstance(spec, dict):
+        spec = {}
+    languages = spec.get("languages")
+    return ModelInfo(
+        id=str(entry["id"]),
+        family=str(entry.get("family", "")),
+        task=str(entry.get("task", "")),
+        mode=str(entry.get("mode", "")),
+        params=_parse_params(entry.get("params")),
+        instruct_field="configured" in entry,
+        device=entry["device"] if isinstance(entry.get("device"), int) else None,
+        configured=(
+            entry["configured"] if isinstance(entry.get("configured"), bool) else None
+        ),
+        display_name=_text(spec.get("display_name")),
+        description=_text(spec.get("description")),
+        languages=tuple(
+            tag for tag in languages if isinstance(tag, str) and tag.strip()
+        )
+        if isinstance(languages, list)
+        else (),
+    )
 
 
 async def _error_from_response(response: aiohttp.ClientResponse) -> AudioCppError:
@@ -435,29 +472,18 @@ class AudioCppClient:
         """Return the models configured on the server.
 
         ``include_params`` (audio.cpp v0.9.1) adds each model's declared
-        request options; older servers ignore the flag and omit them.
+        request options, and ``include_spec`` (v0.9.9) its resolved spec, of
+        which the name, description and languages are kept. Older servers
+        ignore the flags and omit both.
         """
-        data = await self._get_json("/v1/models", params={"include_params": "true"})
+        data = await self._get_json(
+            "/v1/models", params={"include_params": "true", "include_spec": "true"}
+        )
         entries = data.get("data") if isinstance(data, dict) else None
         if not isinstance(entries, list):
             raise AudioCppRequestError("/v1/models returned an unexpected shape")
         return [
-            ModelInfo(
-                id=str(entry["id"]),
-                family=str(entry.get("family", "")),
-                task=str(entry.get("task", "")),
-                mode=str(entry.get("mode", "")),
-                params=_parse_params(entry.get("params")),
-                instruct_field="configured" in entry,
-                device=(
-                    entry["device"] if isinstance(entry.get("device"), int) else None
-                ),
-                configured=(
-                    entry["configured"]
-                    if isinstance(entry.get("configured"), bool)
-                    else None
-                ),
-            )
+            _model_info(entry)
             for entry in entries
             if isinstance(entry, dict) and entry.get("id")
         ]
@@ -631,6 +657,7 @@ class AudioCppClient:
             sent = 0
             chunks = aiter(audio)
             stopped = asyncio.ensure_future(stop.wait())
+            chunk: asyncio.Future[bytes | None] | None = None
             try:
                 while sent < limit:
                     chunk = asyncio.ensure_future(anext(chunks, None))
@@ -638,7 +665,6 @@ class AudioCppClient:
                         {chunk, stopped}, return_when=asyncio.FIRST_COMPLETED
                     )
                     if not chunk.done():
-                        chunk.cancel()
                         return
                     if (data := chunk.result()) is None:
                         return
@@ -646,7 +672,10 @@ class AudioCppClient:
                         sent += len(data)
                         yield data
             finally:
+                # Also when the request fails while a read is pending.
                 stopped.cancel()
+                if chunk is not None:
+                    chunk.cancel()
 
         text = ""
         async with (

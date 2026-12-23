@@ -354,7 +354,8 @@ class _EngineSubentryFlow(ConfigSubentryFlow):
 
         options = [
             SelectOptionDict(
-                value=model.id, label=f"{model.id} ({model.family}, {model.mode})"
+                value=model.id,
+                label=f"{model.id} ({model.display_name or model.family}, {model.mode})",
             )
             for model in models
             if model.task in self._tasks
@@ -385,9 +386,40 @@ class _EngineSubentryFlow(ConfigSubentryFlow):
         """Override per engine type."""
         raise NotImplementedError
 
+    def _spec_languages(self) -> list[str]:
+        """Return the language tags the model's spec lists (audio.cpp v0.9.9+).
+
+        Entries that are not a tag ("auto", "zh dialects") are left out.
+        """
+        model = self._model
+        return [
+            tag
+            for tag in (model.languages if model else ())
+            if _LANGUAGE_TAG.match(tag)
+        ]
+
+    def _default_languages(self, spec: list[str]) -> list[str]:
+        """Return the languages a new engine starts with.
+
+        Home Assistant's language, or the spec's tags for it when the spec
+        only lists regional ones (Nemotron: en-US, en-GB for en): the tag for
+        Home Assistant's country if there is one, otherwise all of them.
+        """
+        language = self.hass.config.language
+        by_lower = {tag.lower(): tag for tag in spec}
+        if not spec or language.lower() in by_lower:
+            return [by_lower.get(language.lower(), language)]
+        primary = language.split("-")[0].lower()
+        if local := by_lower.get(f"{primary}-{self.hass.config.country or ''}".lower()):
+            return [local]
+        return [tag for tag in spec if tag.split("-")[0].lower() == primary] or [
+            language
+        ]
+
     def _language_field(self) -> dict[Any, Any]:
-        default = self._data.get(CONF_LANGUAGES) or [self.hass.config.language]
-        options = list(dict.fromkeys([*default, *COMMON_LANGUAGES]))
+        spec = self._spec_languages()
+        default = self._data.get(CONF_LANGUAGES) or self._default_languages(spec)
+        options = list(dict.fromkeys([*default, *(spec or COMMON_LANGUAGES)]))
         return {
             probatio.Required(CONF_LANGUAGES, default=default): SelectSelector(
                 SelectSelectorConfig(

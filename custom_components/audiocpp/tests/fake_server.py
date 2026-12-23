@@ -79,6 +79,26 @@ PARAMS = {
         {"name": "endpoint_silence_ms", "type": "int", "min": 0},
     ],
 }
+# Parts of each model's resolved spec (``include_spec``, audio.cpp v0.9.9+), as
+# the real specs write them; a model without one gets no ``spec``.
+SPECS = {
+    "voxcpm2": {
+        "family": "voxcpm2",
+        "display_name": "VoxCPM2",
+        "description": "OpenBMB tokenizer-free TTS model.",
+        "tasks": ["tts", "clone", "design"],
+        "languages": ["zh", "zh dialects", "en", "it"],
+    },
+    "nemotron-stream": {
+        "family": "nemotron_asr",
+        "display_name": "Nemotron 3.5 ASR",
+        "languages": ["de-DE", "en-GB", "en-US", "it-IT", "pt-BR"],
+    },
+    "nemotron-transcribe": {
+        "display_name": "Nemotron Transcribe",
+        "languages": ["auto"],
+    },
+}
 
 
 def _pcm(text: str) -> bytes:
@@ -115,6 +135,8 @@ class FakeAudioCpp:
         self.live: list[dict] = []
         # None acts as a server before v0.9.1, which reports no params.
         self.params: dict[str, list[dict]] | None = copy.deepcopy(PARAMS)
+        # None acts as a server before v0.9.9, which sends no specs.
+        self.specs: dict[str, dict] | None = copy.deepcopy(SPECS)
         # Set to hold /v1/audio/voices until the event is set.
         self.voices_gate: asyncio.Event | None = None
         self.voices_fail = False
@@ -174,6 +196,10 @@ class FakeAudioCpp:
         if self.params is not None and request.query.get("include_params") == "true":
             for entry in data:
                 entry["params"] = self.params[entry["id"]]
+        if self.specs is not None and request.query.get("include_spec") == "true":
+            for entry in data:
+                if entry["id"] in self.specs:
+                    entry["spec"] = self.specs[entry["id"]]
         return web.json_response({"object": "list", "data": data})
 
     async def voices(self, request: web.Request) -> web.Response:

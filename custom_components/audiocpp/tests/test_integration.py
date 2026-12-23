@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncGenerator
+import copy
 import io
 import itertools
 import shutil
@@ -24,6 +25,7 @@ from custom_components.audiocpp.diagnostics import (
 from custom_components.audiocpp.tests.fake_server import (
     PARAMS,
     SAMPLE_RATE,
+    SPECS,
     FakeAudioCpp,
 )
 from custom_components.audiocpp.tts import _take_sentences
@@ -1536,6 +1538,54 @@ async def test_language_hint_suggested_for_nemotron_transcribe(
 
     assert await hint_default("nemotron-transcribe") == "code"
     assert await hint_default("parakeet") == "none"
+
+
+async def test_languages_from_model_spec(hass: HomeAssistant, fake) -> None:
+    """Test the language picker built from the model's spec (audio.cpp v0.9.9)."""
+    server, url = fake
+    entry = await _add_server(hass, url)
+
+    result = await hass.config_entries.subentries.async_init(
+        (entry.entry_id, "tts"), context={"source": "user"}
+    )
+    labels = {
+        o["value"]: o["label"]
+        for o in result["data_schema"].schema["model"].config["options"]
+    }
+    assert labels["voxcpm2"] == "voxcpm2 (VoxCPM2, streaming)"
+    assert labels["kokoro"] == "kokoro (kokoro_tts, offline)"
+
+    async def languages(kind: str, model: str) -> tuple[list[str], list[str]]:
+        schema = await _settings_schema(hass, entry, kind, model)
+        key = next(k for k in schema if k == "languages")
+        return key.default(), schema[key].config["options"]
+
+    hass.config.language, hass.config.country = "en", "US"
+    default, options = await languages("stt", "nemotron-stream")
+    assert default == ["en-US"]
+    assert options == ["en-US", "de-DE", "en-GB", "it-IT", "pt-BR"]
+    # No tag for the country: every regional tag of the language.
+    hass.config.country = "IT"
+    assert (await languages("stt", "nemotron-stream"))[0] == ["en-GB", "en-US"]
+    hass.config.language = "it"
+    assert (await languages("stt", "nemotron-stream"))[0] == ["it-IT"]
+    # A language the spec lists as is; entries that aren't tags are left out.
+    default, options = await languages("tts", "voxcpm2")
+    assert default == ["it"] and options == ["it", "zh", "en"]
+    # A spec with no tags ("auto"), a model without a spec, an older server.
+    common = (await languages("stt", "parakeet"))[1]
+    assert common[0] == "it" and "en-US" in common
+    assert await languages("stt", "nemotron-transcribe") == (["it"], common)
+    server.specs = None
+    assert await languages("stt", "nemotron-stream") == (["it"], common)
+    hass.config.language = "pt"
+    assert (await languages("stt", "nemotron-stream"))[0] == ["pt"]
+
+    server.specs = copy.deepcopy(SPECS)
+    diagnostics = await async_get_config_entry_diagnostics(hass, entry)
+    model = next(m for m in diagnostics["server"]["models"] if m["id"] == "voxcpm2")
+    assert model["display_name"] == "VoxCPM2"
+    assert model["languages"] == ("zh", "zh dialects", "en", "it")
 
 
 async def test_tts_through_home_assistant(hass: HomeAssistant, fake) -> None:

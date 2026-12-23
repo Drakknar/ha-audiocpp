@@ -91,7 +91,7 @@
             "extra_options": "Extra request options"
           },
           "data_description": {
-            "languages": "Languages this engine offers to Home Assistant. The first is the default. audio.cpp does not report what a model speaks, so pick what your model and voice actually support.",
+            "languages": "Languages this engine offers to Home Assistant. The first is the default. The list offers the languages the model's spec names (audio.cpp v0.9.9 and later); pick what your model and voice actually support.",
             "voice": "A voice id or a voice preset from the server config. Leave empty to use the model's default_voice_preset.",
             "streaming": "Receive audio as it is generated (SSE PCM). Only offered for models the server runs with mode streaming.",
             "split_sentences": "Start speaking after the first sentence instead of waiting for the whole reply. Turn off if the model sounds better with the full text.",
